@@ -1,41 +1,57 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="en-IN">
 <head>
 <meta charset="utf-8">
-<meta id="vp" name="viewport" content="width=device-width,initial-scale=1">
-<script>
-/* Shop link: https://site/?s=shop-slug  ->  opens that shop's page */
-try{var sp=new URLSearchParams(location.search).get('s');if(sp&&!/[\/\s<>"']/.test(sp)&&!location.hash)history.replaceState(null,'',location.pathname+'#/s/'+encodeURIComponent(sp));}catch(e){}
-</script>
-<script>
-/* Website mode on phones is laid out like the desktop site (compact); App mode uses the normal phone layout. */
-try{var a=localStorage.getItem('nk_app');var app=a===null?(window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true):JSON.parse(a);
-if(!app&&Math.min(screen.width,screen.height)<700)document.getElementById('vp').setAttribute('content','width=1000');}catch(e){}
-</script>
-<title>Nammude Kada — local shops in Kerala</title>
-<meta name="description" content="Find nearby shops in your Kerala town, browse their products and order on WhatsApp or the website. Home delivery or store pickup.">
-<meta name="theme-color" content="#0f6b3e">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NammudeKada | Colourful Online Shopping and Reselling in India</title>
+<meta name="description" content="Shop fashion, beauty, home and electronics in India with Cash on Delivery, or become a reseller and earn without holding stock.">
+<meta name="theme-color" content="#7b2ff7">
+<meta property="og:title" content="BazaarNova | Shop and Resell in India">
+<meta property="og:description" content="Shop, share and earn.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛍️</text></svg>">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+Malayalam:wght@400;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=6">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"OnlineStore","name":"BazaarNova","areaServed":"IN","currenciesAccepted":"INR"}</script>
 </head>
 <body>
-<a class="skip" href="#app">Skip to content</a>
-<div class="kasavu"></div>
-<header class="topbar"><div class="wrap" id="top"></div></header>
-<div id="placebar"></div>
-<main id="app"><div class="spinner" role="status" aria-label="Loading"></div></main>
-<footer class="footer"><div class="wrap cols" id="foot"></div></footer>
-<div id="stickycart"></div>
-<div id="toast" aria-live="polite"></div>
-<noscript><div class="setup-card">Please turn on JavaScript to use this website.</div></noscript>
-
-<!-- Supabase client library (pinned version). Your project keys go at the top of app.js -->
+<div id="notice" hidden></div>
+<div class="strip">🚚 Free delivery from ₹499 &nbsp;•&nbsp; 💵 Cash on Delivery &nbsp;•&nbsp; 💰 Resell and earn</div>
+<header>
+  <a class="logo" href="#/">🛍️ Nammude<span>Kada</span></a>
+  <form id="search" role="search"><input name="q" placeholder="Search sarees, shoes, earbuds…" aria-label="Search"><button aria-label="Search">🔍</button></form>
+  <nav class="top">
+    <a href="#/shop" data-t="shop">Shop</a>
+    <a href="#/wishlist" data-t="wishlist">Wishlist</a>
+    <a href="#/orders" data-t="orders">Orders</a>
+    <a href="#/reseller" data-t="reseller">Reseller</a>
+    <a href="#/account" data-t="account">Account</a>
+    <a href="#/cart" class="cartlink">🛒 <b class="count">0</b></a>
+  </nav>
+  <select id="lang" aria-label="Language"><option value="en">EN</option><option value="ml">മലയാളം</option><option value="hi">हिन्दी</option></select>
+</header>
+<main id="app"><p class="loading">Loading…</p></main>
+<footer>
+  <div><a class="logo" href="#/">🛍️ Nammude <span>Kada</span></a><p>Shop bright. Share. Earn.</p></div>
+  <div><h4>Shop</h4><a href="#/shop">All products</a><a href="#/orders">Track order</a><a href="#/wishlist">Wishlist</a></div>
+  <div><h4>Earn</h4><a href="#/reseller">Become a reseller</a><a href="#/account">Log in</a></div>
+  <div><h4>Promise</h4><p>Cash on Delivery</p><p>Easy returns</p><p>Prices in ₹</p></div>
+</footer>
+<a id="wa" target="_blank" rel="noopener" hidden>💬 WhatsApp</a>
+<nav class="bottom">
+  <a href="#/">🏠<span data-t="home">Home</span></a>
+  <a href="#/shop">🛍️<span data-t="shop">Shop</span></a>
+  <a href="#/cart">🛒<span><span data-t="cart">Cart</span> <b class="count">0</b></span></a>
+  <a href="#/reseller">💰<span data-t="reseller">Reseller</span></a>
+  <a href="#/account">👤<span data-t="account">Account</span></a>
+</nav>
+<button id="install" class="sun" hidden>📲 Install app</button>
+<div id="toast" role="status"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="app.js?v=7"></script>
+<script src="config.js"></script>
+<script src="script.js"></script>
 </body>
 </html>

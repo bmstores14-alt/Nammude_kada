@@ -1,0 +1,526 @@
+
+/* Supabase keys are in config.js */
+const ADMIN = !!window.ADMIN_PANEL;
+const sb = SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const STATUSES = ['Order Placed','Confirmed','Processing','Shipped','Out for Delivery','Delivered','Cancelled','Returned','Refunded'];
+const NEXT = {'Order Placed':['Confirmed','Cancelled'],'Confirmed':['Processing','Cancelled'],'Processing':['Shipped','Cancelled'],
+  'Shipped':['Out for Delivery','Returned'],'Out for Delivery':['Delivered','Returned'],'Delivered':['Returned'],
+  'Cancelled':['Refunded'],'Returned':['Refunded'],'Refunded':[]};
+const COLORS = ['#ff7a18','#7b2ff7','#ff2e88','#2d7dff','#009e8a','#d98200','#c03bff','#e8434f'];
+const TAGS = {trending:'🔥 Trending products',best:'🏆 Best-selling products',new:'✨ New arrivals',today:"🎁 Today's special offers",deal:'💥 Best deals'};
+const WORDS = {
+  en:{home:'Home',shop:'Shop',cart:'Cart',wishlist:'Wishlist',orders:'Orders',reseller:'Reseller',account:'Account',add:'Add to cart',buy:'Buy Now',shopnow:'Shop Now',become:'Become a Reseller'},
+  ml:{home:'ഹോം',shop:'ഷോപ്പ്',cart:'കാർട്ട്',wishlist:'ഇഷ്ടങ്ങൾ',orders:'ഓർഡറുകൾ',reseller:'റീസെല്ലർ',account:'അക്കൗണ്ട്',add:'കാർട്ടിൽ ചേർക്കൂ',buy:'വാങ്ങൂ',shopnow:'ഷോപ്പ് ചെയ്യൂ',become:'റീസെല്ലർ ആകൂ'},
+  hi:{home:'होम',shop:'शॉप',cart:'कार्ट',wishlist:'पसंद',orders:'ऑर्डर',reseller:'रीसेलर',account:'खाता',add:'कार्ट में डालें',buy:'अभी खरीदें',shopnow:'खरीदारी करें',become:'रीसेलर बनें'}
+};
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN');
+const list = s => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+const date = d => new Date(d).toLocaleDateString('en-IN');
+const local = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
+const S = {user:null, profile:null, cats:[], products:[], settings:{}, cart:local('bn_cart') || [], wish:local('bn_wish') || [], lang:local('bn_lang') || 'en', stores:{}, sold:{}};
+const t = k => WORDS[S.lang]?.[k] || WORDS.en[k];
+const isAdmin = () => S.profile?.role === 'admin';
+let toastTimer;
+function toast(m) { const el = $('#toast'); el.textContent = m; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 3500); }
+async function q(request) { const {data, error} = await request; if (error) throw new Error(error.message); return data; }
+const need = () => { if (!sb) throw new Error('Add your Supabase keys in script.js first'); };
+
+/* ---------- sample catalogue, shown only before keys are added ---------- */
+function demoData() {
+  S.cats = [["Women's Fashion",'👗'],["Men's Fashion",'👔'],['Kids Fashion','🧸'],['Beauty & Personal Care','💄'],['Home & Kitchen','🍳'],['Electronics','🎧'],['Footwear','👟'],['Bags & Accessories','👜'],['Watches','⌚'],['Jewellery','💍'],['Home Decor','🪴'],['Grocery','🛒'],['Other Products','🎁']]
+    .map(([name, icon], i) => ({id:i + 1, name, icon}));
+  S.products = [['Festive Kurti',1,899,500,'trending,new,flash'],['Casual Shirt',2,999,649,'best,deal,flash'],['Kids Party Set',3,699,449,'new,today'],['Glow Care Kit',4,799,599,'trending,today,flash'],
+    ['Steel Lunch Box',5,649,399,'best,flash'],['Wireless Earbuds',6,2499,1299,'trending,deal'],['Running Shoes',7,1799,1099,'new,deal,best'],['Classic Watch',9,1999,999,'best,today,trending']]
+    .map(([name, c, mrp, price, tags], i) => ({id:'demo' + i, name, category_id:c, mrp, price, max_price:Math.round(price * 1.4), stock:10, tags, brand:'Sample brand ' + (i % 4 + 1), images:[], description:'Sample item for design preview.', specs:'Sample', sizes:'', colors:'', active:true}));
+  S.settings = {banner_title:"India's most colourful shopping bazaar", banner_text:'Shop the latest, or share and earn on every delivered order.', return_days:7};
+}
+
+async function loadBase() {
+  if (!sb) return demoData();
+  const [cats, products, settings] = await Promise.all([
+    q(sb.from('categories').select('*').order('sort').order('id')),
+    q(sb.from('products').select('*').order('created_at', {ascending:false}).limit(1000)),
+    q(sb.from('settings').select('*').single())]);
+  Object.assign(S, {cats, products, settings});
+  const {data:sold} = await sb.rpc('sold_counts');  // empty until update.sql is run
+  S.sold = Object.fromEntries((sold || []).map(x => [x.product_id, x.sold]));
+}
+async function loadUser() {
+  if (!sb) return;
+  const {data:{session}} = await sb.auth.getSession();
+  S.user = session?.user || null;
+  S.profile = S.user ? await q(sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle()) : null;
+  if (S.user && !S.profile) { await sb.auth.signOut(); S.user = null; toast('Account profile not found. Please contact support.'); }
+}
+/* Store details and that reseller's selling prices, cached per visit */
+async function store(slug) {
+  if (!slug || !sb) return null;
+  if (!(slug in S.stores)) {
+    const info = (await q(sb.rpc('store_info', {p_slug:slug})))[0];
+    if (info) { const rows = await q(sb.from('reseller_prices').select('product_id,price').eq('reseller_id', info.id));
+      info.slug = slug; info.prices = Object.fromEntries(rows.map(r => [r.product_id, r.price])); }
+    S.stores[slug] = info || null;
+  }
+  return S.stores[slug];
+}
+
+/* ---------- view pieces ---------- */
+const prod = id => S.products.find(p => p.id === id);
+const priceFor = (p, st) => st?.prices[p.id] && st.id !== S.user?.id ? Math.min(p.max_price, Math.max(p.price, st.prices[p.id])) : p.price;
+const catIndex = id => Math.max(0, S.cats.findIndex(c => c.id === id));
+function picture(p, i = 0) {
+  if (p.images?.[i]) return p.images[i];
+  const n = catIndex(p.category_id), c = COLORS[(n + i) % COLORS.length], c2 = COLORS[(n + i + 2) % COLORS.length], icon = S.cats[n]?.icon || '🛍️';
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${c}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><rect width="400" height="500" fill="url(#g)"/><circle cx="200" cy="250" r="140" fill="#fff" opacity=".28"/><text x="200" y="305" font-size="150" text-anchor="middle">${esc(icon)}</text></svg>`);
+}
+const link = (p, slug) => location.href.split('#')[0].replace('admin.html', 'index.html') + '#/product/' + p.id + (slug ? '/' + slug : '');
+function card(p, st) {
+  const price = priceFor(p, st), off = Math.round((1 - price / p.mrp) * 100), slug = st?.slug || '', wished = S.wish.includes(p.id);
+  return `<article class="card">${off > 0 ? `<span class="badge">${off}% OFF</span>` : ''}
+    <button class="heart" data-a="wish" data-id="${p.id}" aria-label="Wishlist">${wished ? '♥' : '♡'}</button>
+    <a class="frame" href="#/product/${p.id}${slug ? '/' + slug : ''}"><img class="pic" loading="lazy" src="${esc(picture(p))}" alt="${esc(p.name)}"></a>
+    <div class="body"><small>${esc(p.brand)}</small><h3>${esc(p.name)}</h3><div><span class="price">${inr(price)}</span>${off > 0 ? `<del>${inr(p.mrp)}</del>` : ''}</div>${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} sold</span>` : ''}
+    <button data-a="add" data-id="${p.id}" data-s="${esc(slug)}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'Sold out' : t('add')}</button><button class="alt" data-a="share" data-id="${p.id}" data-s="${esc(slug)}">📤 Share</button></div></article>`;
+}
+const grid = (a, st) => a.length ? `<div class="grid">${a.map(p => card(p, st)).join('')}</div>` : '<p class="box">Nothing here yet 🌈</p>';
+const section = (title, a) => a.length ? `<h2>${title}</h2>${grid(a.slice(0, 8))}` : '';
+const table = (head, rows) => `<div class="scroll"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.join('') || `<tr><td colspan="${head.length}">No records yet</td></tr>`}</table></div>`;
+const stats = items => `<div class="stats">${items.map(([k, v], i) => `<div class="stat g${i % 6}">${k}<b>${v}</b></div>`).join('')}</div>`;
+const field = (name, label, value = '', attrs = 'required') => `<label>${label}<br><input name="${name}" value="${esc(value)}" ${attrs}></label>`;
+const PHONE = 'required pattern="[6-9][0-9]{9}" inputmode="numeric" maxlength="10"';
+const reviewList = a => a.map(v => `<div class="box"><span style="color:#d98200">${'★'.repeat(v.rating)}</span> <b>${esc(v.author)}</b><p>${esc(v.body)}</p></div>`).join('') || '<p class="box">No reviews yet.</p>';
+const catTiles = () => `<div class="cats">${S.cats.map((c, i) => `<a class="cat g${i % 6}" href="#/shop/${c.id}"><i>${esc(c.icon)}</i>${esc(c.name)}</a>`).join('')}</div>`;
+const search = (text, cat, min, max, brand, sort) => {
+  const out = S.products.filter(p => p.active && (!cat || p.category_id === +cat) && (!brand || p.brand === brand) && (!min || p.price >= +min) && (!max || p.price <= +max)
+    && (!text || `${p.name} ${p.brand} ${p.description}`.toLowerCase().includes(text.toLowerCase())));
+  if (sort === 'low') out.sort((a, b) => a.price - b.price);
+  if (sort === 'high') out.sort((a, b) => b.price - a.price);
+  return out;
+};
+const cartLines = async () => Promise.all(S.cart.filter(i => prod(i.id)).map(async i => { const st = await store(i.slug); return {...i, p:prod(i.id), unit:priceFor(prod(i.id), st)}; }));
+const needLogin = () => !sb ? '<div class="box"><h3>🔑 Connect Supabase to use this page</h3><p>Add your project URL and anon key at the top of script.js, and run schema.sql in Supabase.</p></div>' : authForms();
+const authForms = () => `<div class="two"><form id="login" class="box"><h3>👋 Log in</h3>${field('email','Email','','required type="email"')}${field('password','Password','','required type="password"')}<button>Log in</button><button type="button" class="alt" data-a="forgot">Forgot password?</button></form>
+  <form id="register" class="box"><h3>🎉 Create account</h3>${field('name','Full name')}${field('phone','Indian mobile number','',PHONE)}${field('email','Email','','required type="email"')}${field('password','Password (6+ characters)','','required type="password" minlength="6"')}<button class="teal">Register</button></form></div>`;
+
+/* ---------- pages (each returns HTML) ---------- */
+const pages = {
+  async '' () {
+    const live = S.products.filter(p => p.active), tag = x => live.filter(p => list(p.tags).includes(x));
+    const reviews = sb ? await q(sb.from('reviews').select('*').order('created_at', {ascending:false}).limit(3)) : [];
+    const liked = new Set(live.filter(p => S.wish.includes(p.id)).map(p => p.category_id));
+    const recommended = [...live].sort((a, b) => liked.has(b.category_id) - liked.has(a.category_id));
+    const brands = [...new Set(live.map(p => p.brand).filter(Boolean))].slice(0, 12);
+    const s = S.settings;
+    return `<section class="hero"><div class="copy"><h1>${esc(s.banner_title)}</h1><p>${esc(s.banner_text)}</p>
+      <a class="btn sun" href="#/shop">${t('shopnow')} →</a> <a class="btn alt" href="#/reseller">${t('become')}</a></div>
+      ${s.banner_image ? `<img class="banner-img" src="${esc(s.banner_image)}" alt="">` : '<span class="float a">🛍️</span><span class="float b">👟</span><span class="float c">🎧</span>'}</section>
+    <div class="promos"><a class="promo g2" href="#/shop"><b>Free delivery 🚚</b>On orders from ₹499</a><a class="promo g1" href="#/reseller"><b>Earn from home 💰</b>No stock needed</a><a class="promo g3" href="#/orders"><b>Track live 📦</b>Every order, every step</a></div>
+    <h2>Shop by category</h2>${catTiles()}
+    ${tag('flash').length ? `<section class="flash"><h2>⚡ Flash sale <small>ends in</small> <span id="timer"></span></h2>${grid(tag('flash').slice(0, 4))}</section>` : ''}
+    ${Object.entries(TAGS).map(([k, title]) => section(title, tag(k))).join('')}
+    ${brands.length ? `<h2>Featured brands</h2><div class="chips">${brands.map((b, i) => `<a class="g${i % 6}" href="#/shop/0/${encodeURIComponent(b)}">${esc(b)}</a>`).join('')}</div>` : ''}
+    ${section('💜 Recommended for you', recommended.slice(0, 4))}
+    <h2>Customer reviews</h2>${reviewList(reviews)}
+    <h2>Why shop with us</h2>${stats([['Pay when it arrives','💵 COD'],['Easy returns', `↩️ ${s.return_days} days`],['Order tracking','📦 Live'],['Made for India','🇮🇳 ₹']])}
+    <section class="earn"><h2>Your phone can be your shop 📱</h2><p>Share products, set your price, keep the difference.</p>
+      <div class="calc"><div>Base price<b>₹500</b></div><div>You sell at<b>₹650</b></div><div>Your profit<b>₹150</b></div></div><a class="btn sun" href="#/reseller">Start earning</a></section>`;
+  },
+  async shop (cat = '', brand = '', text = '') {
+    const c = +cat || '', b = decodeURIComponent(brand), s = decodeURIComponent(text);
+    return `<h2>Shop</h2><div class="chips">${S.cats.map((x, i) => `<a class="g${i % 6} ${x.id === c ? 'on' : ''}" href="#/shop/${x.id}">${esc(x.icon)} ${esc(x.name)}</a>`).join('')}</div>
+    <form id="filter" class="box row"><input name="q" placeholder="Search" value="${esc(s)}"><input type="hidden" name="brand" value="${esc(b)}">
+      <select name="cat"><option value="">All categories</option>${S.cats.map(x => `<option value="${x.id}" ${x.id === c ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <input name="min" type="number" min="0" placeholder="Min ₹"><input name="max" type="number" min="0" placeholder="Max ₹">
+      <select name="sort"><option value="">Newest</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></form>
+    <div id="results">${grid(search(s, c, 0, 0, b))}</div>`;
+  },
+  async product (id, slug = '') {
+    const p = prod(id); if (!p) return '<h2>Product not found</h2>';
+    const st = await store(slug), price = priceFor(p, st), off = Math.round((1 - price / p.mrp) * 100);
+    const reviews = sb ? await q(sb.from('reviews').select('*').eq('product_id', id).order('created_at', {ascending:false})) : [];
+    const options = (key, label) => list(p[key]).length ? `<label><b>${label}</b> <select id="${key}">${list(p[key]).map(v => `<option>${esc(v)}</option>`).join('')}</select></label> ` : '';
+    const count = Math.max(1, p.images?.length || 0), s = esc(st?.slug || '');
+    document.title = p.name + ' | BazaarNova';
+    return `<div class="two"><div><img id="main" class="pic" src="${esc(picture(p))}" alt="${esc(p.name)}">${count > 1 ? `<div class="thumbs">${p.images.map((u, i) => `<img data-a="thumb" src="${esc(u)}" alt="View ${i + 1}">`).join('')}</div>` : ''}</div>
+    <div><h2>${esc(p.name)}</h2>${st ? `<p>Sold by <a href="#/store/${s}"><b>${esc(st.store_name)}</b></a></p>` : ''}
+      <span class="price">${inr(price)}</span><del>${inr(p.mrp)}</del>${off > 0 ? `<span class="off">${off}% off</span>` : ''}
+      <p>${esc(p.description)}</p><p><span class="pill">${p.stock > 0 ? p.stock + ' in stock' : 'Out of stock'}</span> ${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} sold</span>` : ''}</p>${options('sizes','Size')}${options('colors','Colour')}
+      <div class="buy"><button data-a="add" data-id="${p.id}" data-s="${s}" ${p.stock < 1 ? 'disabled' : ''}>🛒 ${t('add')}</button><button class="teal" data-a="buy" data-id="${p.id}" data-s="${s}" ${p.stock < 1 ? 'disabled' : ''}>⚡ ${t('buy')}</button></div>
+      <button class="alt" data-a="wish" data-id="${p.id}">${S.wish.includes(p.id) ? '♥ Saved' : '♡ ' + t('wishlist')}</button><button class="alt" data-a="share" data-id="${p.id}" data-s="${s}">📤 Share photo and details</button>
+      <div class="box"><h3>📋 Specifications</h3><ul style="padding-left:18px">${String(p.specs || '').split(';').filter(x => x.trim()).map(x => `<li>${esc(x.trim())}</li>`).join('') || '<li>Not provided</li>'}</ul></div>
+      <div class="box"><h3>🚚 Delivery</h3><p>Free from ₹499, otherwise ₹49. Estimated 4–7 days. Returns within ${S.settings.return_days} days of delivery.</p></div></div></div>
+    <h2>Reviews</h2>${reviewList(reviews)}
+    ${S.user ? `<form id="review" class="box" data-id="${p.id}"><h3>Rate this product (after delivery)</h3><select name="rating"><option value="5">★★★★★</option><option value="4">★★★★</option><option value="3">★★★</option><option value="2">★★</option><option value="1">★</option></select><textarea name="body" required maxlength="1000" placeholder="Your review"></textarea><button>Submit review</button></form>` : ''}
+    ${section('Related products', S.products.filter(x => x.active && x.category_id === p.category_id && x.id !== id).slice(0, 4))}`;
+  },
+  async wishlist () { return '<h2>💖 Wishlist</h2>' + grid(S.wish.map(prod).filter(Boolean)); },
+  async cart () {
+    const lines = await cartLines();
+    if (!lines.length) return '<h2>Your cart is empty 🛒</h2><a class="btn" href="#/shop">' + t('shopnow') + '</a>';
+    const total = lines.reduce((s, i) => s + i.unit * i.qty, 0);
+    return `<h2>Your cart</h2>${table(['Item','Price','Quantity',''], lines.map((i, n) => `<tr><td>${esc(i.p.name)} ${esc(i.size)} ${esc(i.color)}</td><td>${inr(i.unit)}</td>
+      <td><button class="alt" data-a="dec" data-n="${n}">−</button> ${i.qty} <button class="alt" data-a="inc" data-n="${n}">+</button></td><td><button class="alt" data-a="rm" data-n="${n}">Remove</button></td></tr>`))}
+      <div class="box"><h3>Subtotal: <span class="price">${inr(total)}</span></h3><a class="btn" href="#/checkout">Checkout →</a></div>`;
+  },
+  async checkout () {
+    if (!S.user) return '<h2>Log in to checkout</h2>' + needLogin();
+    const lines = await cartLines(); if (!lines.length) return pages.cart();
+    const total = lines.reduce((s, i) => s + i.unit * i.qty, 0), a = S.profile.address || {};
+    return `<h2>Checkout</h2><div class="box"><b>Items: ${inr(total)}</b> + delivery ${inr(total >= 499 ? 0 : 49)} (coupon discount is applied when the order is placed)</div>
+    <form id="order" class="box"><h3>📍 Delivery address</h3>${field('name','Full name', a.name || S.profile.name)}${field('phone','Mobile', a.phone || S.profile.phone, PHONE)}${field('line','House, street, area', a.line)}
+      ${field('city','City / town', a.city)}${field('state','State', a.state || 'Kerala')}${field('pin','PIN code', a.pin, 'required pattern="[1-9][0-9]{5}" inputmode="numeric" maxlength="6"')}
+      ${lines[0].slug ? '' : field('coupon','Coupon code (optional)','','')}
+      <label>Payment method<br><select name="pay"><option value="cod">💵 Cash on Delivery</option>${S.settings.online_enabled ? '<option value="online">💳 Razorpay (UPI, card, net banking)</option>' : ''}${S.settings.pay_link ? '<option value="link">🔗 Razorpay payment link</option>' : ''}</select></label><button class="teal">Place order</button></form>`;
+  },
+  async orders () {
+    if (!S.user) return needLogin();
+    const orders = await q(sb.from('orders').select('*, order_items(*)').eq('user_id', S.user.id).order('id', {ascending:false}));
+    return '<h2>📦 My orders</h2>' + (orders.map(o => `<div class="box"><b>Order #${o.id}</b> · ${date(o.created_at)} · <span class="price">${inr(o.total)}</span>
+      <p><span class="pill">${o.status}</span> ${o.pay_method === 'cod' ? 'Cash on Delivery' : 'Online: ' + o.pay_status}</p>
+      ${o.pay_method === 'link' && o.pay_status === 'unpaid' && o.status === 'Order Placed' && S.settings.pay_link ? `<p>Pay exactly <b>${inr(o.total)}</b> and write <b>Order ${o.id}</b> in the payment note. We confirm after checking the payment.</p><a class="btn teal" href="${esc(S.settings.pay_link)}" target="_blank" rel="noopener">Pay with Razorpay</a>` : ''}
+      <div class="track">${(STATUSES.indexOf(o.status) < 6 ? STATUSES.slice(0, 6) : [o.status]).map(s => `<span class="${STATUSES.indexOf(s) <= STATUSES.indexOf(o.status) ? 'done' : ''}">${s}</span>`).join('')}</div>
+      <ul style="padding-left:18px">${o.order_items.map(i => `<li>${esc(i.name)} × ${i.qty} — ${inr(i.price)} ${o.status === 'Delivered' && i.product_id ? `<a class="btn alt" href="#/product/${i.product_id}">Review</a>` : ''}</li>`).join('')}</ul>
+      ${o.pay_method === 'online' && o.pay_status === 'unpaid' && o.status === 'Order Placed' ? `<button class="teal" data-a="pay" data-id="${o.id}">Pay now</button>` : ''}
+      ${NEXT[o.status].includes('Cancelled') ? `<button class="alt" data-a="cancel" data-id="${o.id}">Cancel order</button>` : ''}</div>`).join('') || '<p class="box">No orders yet.</p>');
+  },
+  async account () {
+    if (!S.user) return needLogin();
+    const p = S.profile;
+    return `<h2>Hello, ${esc(p.name || p.email)} 👋</h2><form id="profile" class="box">${field('name','Name', p.name)}${field('phone','Mobile', p.phone, PHONE)}<button>Save</button></form>
+      <form id="password" class="box">${field('password','New password','','required type="password" minlength="6"')}<button class="alt">Change password</button></form>
+      <a class="btn teal" href="#/orders">My orders</a><a class="btn" href="#/reseller">Reseller</a>${isAdmin() ? '<a class="btn sun" href="admin.html">Admin panel</a>' : ''}<button class="alt" data-a="logout">Log out</button>`;
+  },
+  async reseller () {
+    if (!S.user) return `<section class="earn"><h2>Become a reseller 💰</h2><p>Free to join. Create an account or log in below.</p></section>` + needLogin();
+    const p = S.profile;
+    if (p.blocked) return '<h2>Your reseller account is blocked. Contact support.</h2>';
+    if (!p.slug) return `<form id="join" class="box"><h3>🚀 Create your store</h3>${field('store','Store name')}<label>Profile photo or logo (optional)<br><input name="logo" type="file" accept="image/*"></label><button>Become a reseller</button></form>`;
+    const [w, orders, withdrawals, prices] = await Promise.all([q(sb.rpc('wallet')), q(sb.rpc('reseller_orders')),
+      q(sb.from('withdrawals').select('*').eq('reseller_id', S.user.id).order('id', {ascending:false})),
+      q(sb.from('reseller_prices').select('*').eq('reseller_id', S.user.id))]);
+    const mine = Object.fromEntries(prices.map(x => [x.product_id, x.price]));
+    const customers = [...new Map(orders.map(o => [o.phone, o])).values()];
+    return `<h2>${esc(p.store_name)} — dashboard</h2><a class="btn" href="#/store/${esc(p.slug)}">🏪 My store</a><button class="teal" data-a="copystore">Copy store link</button>
+    ${stats([['Total earnings', inr(w.earned)],['Pending earnings', inr(w.pending)],['Available balance', inr(w.available)],['Total orders', w.orders],['Completed orders', w.completed],['Withdrawals', w.withdrawals]])}
+    <form id="withdraw" class="box"><h3>🏦 Withdraw to UPI</h3>${field('amount','Amount (minimum ₹100)','','required type="number" min="100"')}${field('upi','UPI ID')}<button>Request withdrawal</button></form>
+    ${table(['Date','Amount','UPI','Status'], withdrawals.map(x => `<tr><td>${date(x.created_at)}</td><td>${inr(x.amount)}</td><td>${esc(x.upi)}</td><td><span class="pill">${x.status}</span></td></tr>`))}
+    <h2>Product catalogue</h2><p>Set your price to add a product to your store. Clear the box to remove it.</p>
+    ${table(['Product','Base price','Your price','Profit','Share'], S.products.filter(x => x.active).map(x => `<tr><td><a href="#/product/${x.id}/${esc(p.slug)}">${esc(x.name)}</a></td><td>${inr(x.price)}</td>
+      <td><input class="myprice" type="number" data-id="${x.id}" min="${x.price}" max="${x.max_price}" value="${mine[x.id] || ''}" placeholder="${x.price}–${x.max_price}"></td>
+      <td><b class="off">${mine[x.id] ? inr(mine[x.id] - x.price) : '—'}</b></td>
+      <td>${mine[x.id] ? ['Photo','WhatsApp','Facebook','Instagram','Copy'].map(n => `<button class="alt" data-a="soc" data-n="${n}" data-id="${x.id}" data-price="${mine[x.id]}">${n}</button>`).join('') : 'Set a price first'}</td></tr>`))}
+    <h2>My customers</h2>${table(['Name','Mobile'], customers.map(c => `<tr><td>${esc(c.customer)}</td><td>${esc(c.phone)}</td></tr>`))}
+    <h2>Sales history and order tracking</h2>${table(['Order','Date','Customer','Status','Value','Profit'], orders.map(o => `<tr><td>#${o.id}</td><td>${date(o.created_at)}</td><td>${esc(o.customer)}</td><td><span class="pill">${o.status}</span></td><td>${inr(o.total)}</td><td>${['Cancelled','Returned','Refunded'].includes(o.status) ? inr(0) : inr(o.profit)}</td></tr>`))}`;
+  },
+  async store (slug) {
+    const st = await store(slug); if (!st) return '<h2>Store not found</h2>';
+    document.title = st.store_name + ' | BazaarNova';
+    return `<section class="hero"><div class="copy">${st.logo ? `<img src="${esc(st.logo)}" alt="" style="width:92px;height:92px;border-radius:50%;object-fit:cover;border:4px solid #fff">` : ''}<h1>${esc(st.store_name)}</h1><p>by ${esc(st.name)}</p><a class="btn sun" href="#/cart">View cart</a></div></section>
+      <h2>Handpicked products</h2>${grid(S.products.filter(p => p.active && st.prices[p.id]), st)}`;
+  },
+  async admin (tab = 'dashboard') {
+    if (!sb) return needLogin();
+    if (!isAdmin()) return '<h2>Admins only</h2><p class="box">Log in with an admin account.</p>';
+    const tabs = ['dashboard','products','stock','categories','orders','payments','customers','resellers','withdrawals','coupons','banner','reports'];
+    const nav = `<h2>Admin control room</h2><div class="chips">${tabs.map((x, i) => `<a class="g${i % 6} ${x === tab ? 'on' : ''}" href="#/admin/${x}">${x}</a>`).join('')}</div>`;
+    let body = '';
+    const allOrders = () => q(sb.from('orders').select('*, order_items(*)').order('id', {ascending:false}).limit(500));
+    const people = () => q(sb.from('profiles').select('*').order('created_at', {ascending:false}).limit(1000));
+    if (tab === 'dashboard' || tab === 'reports') {
+      const s = await q(sb.rpc('admin_stats')), peak = Math.max(1, ...s.daily.map(d => d.total));
+      body = stats([['Total sales', inr(s.sales)],['Total orders', s.orders],['Total customers', s.customers],['Total resellers', s.resellers],['Revenue (delivered)', inr(s.revenue)],['Reseller commissions', inr(s.commissions)]])
+        + `<div class="box"><h3>Sales, last 7 days</h3><div class="bars">${s.daily.map((d, i) => `<div>${inr(d.total)}<i style="height:${d.total / peak * 75}%;background:${COLORS[i]}"></i>${d.day}</div>`).join('')}</div></div>`
+        + table(['Order status','Count'], STATUSES.map(x => `<tr><td>${x}</td><td>${s.by_status[x] || 0}</td></tr>`));
+      if (tab === 'reports') body += '<button class="teal" data-a="csv">⬇️ Download orders (CSV)</button>';
+    }
+    if (tab === 'products') body = '<a class="btn" href="#/edit/new">➕ Add product</a>' + table(['Product','Price','Max resale','Stock','Visible',''], S.products.map(p => `<tr><td>${esc(p.name)}</td><td>${inr(p.price)}</td><td>${inr(p.max_price)}</td><td>${p.stock}</td><td>${p.active ? 'Yes' : 'No'}</td><td><a class="btn alt" href="#/edit/${p.id}">Edit</a><button class="alt" data-a="delp" data-id="${p.id}">Delete</button></td></tr>`));
+    if (tab === 'stock') body = table(['Product','Stock'], [...S.products].sort((a, b) => a.stock - b.stock).map(p => `<tr><td>${p.stock < 5 ? '⚠️ ' : ''}${esc(p.name)}</td><td><input class="stock" type="number" min="0" data-id="${p.id}" value="${p.stock}"></td></tr>`));
+    if (tab === 'categories') body = `<form id="addcat" class="box row"><input name="icon" placeholder="Icon (emoji)" maxlength="4"><input name="name" placeholder="New category" required><button>Add</button></form>` + table(['Category',''], S.cats.map(c => `<tr><td>${esc(c.icon)} ${esc(c.name)}</td><td><button class="alt" data-a="editcat" data-id="${c.id}">Edit</button><button class="alt" data-a="delcat" data-id="${c.id}">Remove</button></td></tr>`));
+    if (tab === 'orders') {
+      const [orders, users] = await Promise.all([allOrders(), people()]);
+      body = table(['Order','Items','Deliver to','Reseller','Status'], orders.map(o => { const a = o.address; return `<tr><td>#${o.id}<br>${date(o.created_at)}<br><b>${inr(o.total)}</b></td>
+        <td>${o.order_items.map(i => `${esc(i.name)} × ${i.qty}`).join('<br>')}</td><td>${esc(a.name)}<br>${esc(a.phone)}<br>${esc(a.line)}, ${esc(a.city)}, ${esc(a.state)} ${esc(a.pin)}</td>
+        <td>${esc(users.find(u => u.id === o.reseller_id)?.store_name || 'Direct')}<br>${inr(o.profit)}</td>
+        <td><select class="status" data-id="${o.id}"><option>${o.status}</option>${NEXT[o.status].map(s => `<option>${s}</option>`).join('')}</select>${o.status === 'Delivered' && !o.closed ? `<br><button class="alt" data-a="close" data-id="${o.id}">End return window</button>` : ''}</td></tr>`; }));
+    }
+    if (tab === 'payments') {
+      const orders = await allOrders();
+      body = `<form id="payset" class="box"><label><input type="checkbox" name="online" ${S.settings.online_enabled ? 'checked' : ''}> Enable online payment (deploy the razorpay function first)</label>${field('pay_link','Razorpay live payment link (razorpay.me or rzp.io)', S.settings.pay_link, 'type="url" placeholder="https://razorpay.me/@yourname"')}<button>Save</button></form>`
+        + table(['Order','Method','Amount','Payment','Gateway ID'], orders.map(o => `<tr><td>#${o.id}</td><td>${o.pay_method}</td><td>${inr(o.total)}</td><td><span class="pill">${o.pay_status}</span></td><td>${esc(o.rzp_payment_id || '')}${o.pay_method === 'link' && o.pay_status === 'unpaid' && o.status === 'Order Placed' ? `<button class="teal" data-a="paid" data-id="${o.id}">Mark paid</button>` : ''}</td></tr>`));
+    }
+    if (tab === 'customers' || tab === 'resellers') {
+      const users = (await people()).filter(u => u.role !== 'admin' && (tab === 'customers' || u.slug));
+      body = table(['Name','Mobile','Email','Store',''], users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.phone)}</td><td>${esc(u.email)}</td><td>${u.slug ? `<a href="#/store/${esc(u.slug)}">${esc(u.store_name)}</a>` : '—'}</td><td><button class="alt" data-a="block" data-id="${u.id}" data-n="${!u.blocked}">${u.blocked ? 'Unblock' : 'Block reselling'}</button></td></tr>`));
+    }
+    if (tab === 'withdrawals') {
+      const [rows, users] = await Promise.all([q(sb.from('withdrawals').select('*').order('id', {ascending:false})), people()]);
+      body = '<p class="box">Pay the UPI ID yourself first, then press Approve.</p>' + table(['Reseller','Amount','UPI','Status',''], rows.map(w => `<tr><td>${esc(users.find(u => u.id === w.reseller_id)?.store_name)}</td><td>${inr(w.amount)}</td><td>${esc(w.upi)}</td><td><span class="pill">${w.status}</span></td><td>${w.status === 'Pending' ? `<button class="teal" data-a="wd" data-id="${w.id}" data-n="Approved">Approve</button><button class="alt" data-a="wd" data-id="${w.id}" data-n="Rejected">Reject</button>` : ''}</td></tr>`));
+    }
+    if (tab === 'coupons') {
+      const rows = await q(sb.from('coupons').select('*').order('code'));
+      body = `<form id="addcoupon" class="box row"><input name="code" placeholder="Code" required><input name="pct" type="number" min="1" max="50" placeholder="Discount %" required><button>Save coupon</button></form>`
+        + table(['Code','Discount',''], rows.map(c => `<tr><td>${esc(c.code)}</td><td>${c.pct}%</td><td><button class="alt" data-a="delc" data-id="${esc(c.code)}">Delete</button></td></tr>`));
+    }
+    if (tab === 'banner') { const s = S.settings;
+      body = `<form id="banner" class="box">${field('banner_title','Headline', s.banner_title)}${field('banner_text','Text', s.banner_text)}<label>Banner image (optional)<br><input name="file" type="file" accept="image/*"></label>
+        <label><input type="checkbox" name="remove"> Remove current image</label>${field('whatsapp','Support WhatsApp (with 91)', s.whatsapp, 'pattern="91[6-9][0-9]{9}"')}${field('return_days','Return window (days)', s.return_days, 'required type="number" min="0"')}<button>Save</button></form>`; }
+    return nav + body;
+  },
+  async edit (id) {
+    if (!isAdmin()) return '<h2>Admins only</h2>';
+    const p = prod(id) || {name:'', brand:'', mrp:'', price:'', max_price:'', stock:0, description:'', specs:'', images:[], sizes:'', colors:'', tags:'new', active:true};
+    const num = 'required type="number" min="1"';
+    return `<h2>${prod(id) ? 'Edit' : 'Add'} product</h2><form id="product" class="box" data-id="${esc(id)}">${field('name','Name', p.name)}${field('brand','Brand', p.brand)}
+      <label>Category<br><select name="category_id">${S.cats.map(c => `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      ${field('mrp','Regular price', p.mrp, num)}${field('price','Offer price (reseller base price)', p.price, num)}${field('max_price','Maximum reseller price', p.max_price, num)}${field('stock','Stock', p.stock, 'required type="number" min="0"')}
+      <label>Description<br><textarea name="description" rows="3">${esc(p.description)}</textarea></label>${field('specs','Specifications (separate with ;)', p.specs, '')}
+      ${field('sizes','Sizes (comma separated)', p.sizes, '')}${field('colors','Colours (comma separated)', p.colors, '')}${field('tags','Home sections: trending,best,new,today,flash,deal', p.tags, '')}
+      <label>Upload images (replaces current ones)<br><input name="files" type="file" accept="image/*" multiple></label>
+      <label><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Visible in shop</label><button>Save product</button></form>`;
+  }
+};
+
+/* ---------- rendering ---------- */
+let renderId = 0;
+async function render() {
+  const mine = ++renderId;
+  let [, page = '', a, b, c] = location.hash.split('/');
+  if (ADMIN) {
+    if (page === 'product' || page === 'store') return void location.replace('index.html' + location.hash);
+    if (page !== 'edit') { a = page === 'admin' ? a : undefined; page = 'admin'; }
+  } else if (page === 'admin' || page === 'edit') return void location.replace('admin.html' + location.hash);
+  document.title = ADMIN ? 'BazaarNova Admin' : 'BazaarNova | Shop and Resell in India';
+  let html;
+  try {
+    html = ADMIN && sb && !S.user ? `<form id="login" class="box"><h3>🔐 Admin login</h3>${field('email','Email','','required type="email"')}${field('password','Password','','required type="password"')}<button>Log in</button></form>`
+      : ADMIN && sb && !isAdmin() ? '<div class="box"><h3>This account is not an admin</h3><button data-a="logout">Log out</button></div>'
+      : await (pages[page] || pages[''])(a, b, c);
+  }
+  catch (e) { html = `<div class="box"><h3>⚠️ ${esc(e.message)}</h3><button data-a="retry">Try again</button></div>`; }
+  if (mine !== renderId) return;  // user already moved on
+  $('#app').innerHTML = html;
+  $('#app').querySelectorAll('[data-a="share"],[data-a="soc"]').forEach(el => photo(prod(el.dataset.id)));
+  chrome(); tick();
+}
+function chrome() {
+  document.querySelectorAll('.count').forEach(e => e.textContent = S.cart.reduce((s, i) => s + i.qty, 0));
+  document.querySelectorAll('[data-t]').forEach(e => e.textContent = t(e.dataset.t));
+  if (ADMIN) { $('#logout').hidden = !S.user; return; }
+  const wa = S.settings.whatsapp;
+  $('#wa').hidden = false;
+  $('#wa').href = 'https://wa.me/' + (wa || '') + '?text=' + encodeURIComponent('Hi, I need help with my order');
+}
+function tick() {
+  const el = $('#timer'); if (!el) return;
+  const end = new Date(); end.setHours(24, 0, 0, 0);
+  const s = Math.floor((end - Date.now()) / 1000);
+  el.textContent = [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+}
+const saveCart = () => { local('bn_cart', S.cart); local('bn_wish', S.wish); };
+
+/* ---------- actions ---------- */
+function addCart(id, slug) {
+  const p = prod(id), size = $('#sizes')?.value || list(p.sizes)[0] || '', color = $('#colors')?.value || list(p.colors)[0] || '';
+  // one seller per order keeps reseller tracking exact
+  if (S.cart.length && S.cart[0].slug !== slug) { if (!confirm('Your cart has items from another store. Clear it?')) return false; S.cart = []; }
+  if (S.cart.filter(i => i.id === id).reduce((s, i) => s + i.qty, 0) >= Math.min(p.stock, 20)) { toast('No more stock'); return false; }
+  const same = S.cart.find(i => i.id === id && i.size === size && i.color === color);
+  same ? same.qty++ : S.cart.push({id, slug, size, color, qty:1});
+  toast('Added to cart 🎉'); return true;
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copied. Paste it where you want to share.'); }
+  catch { prompt('Copy this', text); }
+}
+function shareText(p, slug, price) {
+  return [`🛍️ ${p.name}`, `Price: ${inr(price)}` + (p.mrp > price ? ` (MRP ${inr(p.mrp)})` : ''), p.description,
+    p.sizes && `Sizes: ${p.sizes}`, p.colors && `Colours: ${p.colors}`, `Order here: ${link(p, slug)}`].filter(Boolean).join('\n');
+}
+/* Photos are fetched when the page is shown, so the share sheet can open straight from the tap */
+const photos = {};
+function photo(p) {
+  const url = p?.images?.[0]; if (!url) return Promise.resolve(null);
+  return photos[url] ||= fetch(url).then(r => r.ok ? r.blob() : null)
+    .then(b => b && new File([b], 'product.' + (b.type.split('/')[1] || 'jpg'), {type:b.type})).catch(() => null);
+}
+async function share(p, slug, network, price) {
+  const url = link(p, slug), text = shareText(p, slug, price);
+  if (network === 'WhatsApp') return void window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  if (network === 'Facebook') return void window.open('https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(url), '_blank', 'noopener');
+  if (network === 'Copy') return copy(text);
+  const file = await photo(p);
+  navigator.clipboard?.writeText(text).catch(() => {});  // some apps drop the caption, so keep it ready to paste
+  try {
+    if (file && navigator.canShare?.({files:[file]})) return await navigator.share({files:[file], title:p.name, text});
+    if (navigator.share) return await navigator.share({title:p.name, text});
+  } catch (e) { if (e.name === 'AbortError') return; }
+  if (file) { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); }
+  await copy(text);
+}
+async function upload(file, folder) {
+  if (file.size > 3 * 1024 * 1024) throw new Error('Each image must be under 3 MB');
+  const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${file.name.split('.').pop().toLowerCase()}`;
+  await q(sb.storage.from('images').upload(path, file));
+  return sb.storage.from('images').getPublicUrl(path).data.publicUrl;
+}
+async function payment(action, body) {
+  const {data, error} = await sb.functions.invoke('razorpay', {body:{action, ...body}});
+  if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
+  return data;
+}
+async function payOnline(orderId) {
+  const d = await payment('create', {orderId});
+  if (!window.Razorpay) await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = 'https://checkout.razorpay.com/v1/checkout.js'; s.onload = ok; s.onerror = fail; document.body.append(s); });
+  new window.Razorpay({key:d.key, order_id:d.rzpOrderId, amount:d.amount, currency:'INR', name:'BazaarNova', prefill:{contact:S.profile.phone, email:S.profile.email},
+    handler: async r => { try { await payment('verify', {orderId, paymentId:r.razorpay_payment_id, signature:r.razorpay_signature}); toast('Payment received ✅'); } catch (e) { toast(e.message); } render(); }}).open();
+}
+async function downloadCsv() {
+  const rows = await q(sb.from('orders').select('*').order('id').limit(1000));
+  const keys = ['id','created_at','status','pay_method','pay_status','subtotal','discount','shipping','total','profit'];
+  const url = URL.createObjectURL(new Blob([[keys.join(','), ...rows.map(r => keys.map(k => `"${r[k]}"`).join(','))].join('\n')], {type:'text/csv'}));
+  const a = document.createElement('a'); a.href = url; a.download = 'orders.csv'; a.click(); URL.revokeObjectURL(url);
+}
+
+const actions = {
+  retry: async () => { await loadBase(); await loadUser(); },
+  add: d => addCart(d.id, d.s),
+  buy: d => { if (addCart(d.id, d.s)) location.hash = '#/checkout'; },
+  wish: d => { S.wish = S.wish.includes(d.id) ? S.wish.filter(x => x !== d.id) : [...S.wish, d.id]; },
+  inc: d => { const i = S.cart[d.n]; if (S.cart.filter(x => x.id === i.id).reduce((s, x) => s + x.qty, 0) < Math.min(prod(i.id).stock, 20)) i.qty++; else toast('No more stock'); },
+  dec: d => { S.cart[d.n].qty > 1 ? S.cart[d.n].qty-- : S.cart.splice(d.n, 1); },
+  rm: d => { S.cart.splice(d.n, 1); },
+  forgot: async () => { need(); const email = $('#login [name=email]').value; if (!email) return toast('Type your email first');
+    await q(sb.auth.resetPasswordForEmail(email, {redirectTo:location.origin + location.pathname})); toast('Check your email for the reset link'); },
+  logout: async () => { await sb.auth.signOut(); S.user = S.profile = null; S.cart = []; S.wish = []; saveCart(); await loadBase(); location.hash = '#/'; },
+  cancel: async d => { if (!confirm('Cancel this order?')) return; await q(sb.rpc('change_status', {p_id:+d.id, p_status:'Cancelled'})); await loadBase(); },
+  pay: d => payOnline(+d.id),
+  delp: async d => { if (!confirm('Delete this product?')) return; await q(sb.from('products').delete().eq('id', d.id)); await loadBase(); },
+  editcat: async d => { const c = S.cats.find(x => x.id === +d.id), name = prompt('Category name', c.name)?.trim(); if (!name) return;
+    const icon = prompt('Icon (emoji)', c.icon)?.trim() || c.icon; await q(sb.from('categories').update({name, icon}).eq('id', c.id)); await loadBase(); },
+  delcat: async d => { if (!confirm('Remove category?')) return; if (S.products.some(p => p.category_id === +d.id)) return toast('Move or delete its products first');
+    await q(sb.from('categories').delete().eq('id', d.id)); await loadBase(); },
+  close: async d => { if (confirm('The profit becomes withdrawable and returns are closed. Continue?')) await q(sb.rpc('close_return', {p_id:+d.id})); },
+  block: async d => { await q(sb.rpc('set_blocked', {p_id:d.id, p_blocked:d.n === 'true'})); S.stores = {}; },
+  wd: async d => { if (confirm(d.n + ' this withdrawal?')) await q(sb.from('withdrawals').update({status:d.n}).eq('id', d.id).eq('status', 'Pending')); },
+  paid: async d => { if (confirm('Did you see this exact amount in your Razorpay dashboard?')) await q(sb.rpc('mark_paid', {p_id:+d.id})); },
+  delc: async d => { await q(sb.from('coupons').delete().eq('code', d.id)); }
+};
+
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-a]'); if (!el) return;
+  const d = el.dataset, a = d.a;
+  try {
+    // actions that must not redraw the page (keeps size and colour choices)
+    if (a === 'thumb') return void ($('#main').src = el.src);
+    if (a === 'share') return await share(prod(d.id), d.s, '', priceFor(prod(d.id), await store(d.s)));
+    if (a === 'soc') return await share(prod(d.id), S.profile.slug, d.n, d.price);
+    if (a === 'copystore') return await copy(location.href.split('#')[0] + '#/store/' + S.profile.slug);
+    if (a === 'csv') return await downloadCsv();
+    if (a === 'add') { addCart(d.id, d.s); saveCart(); return chrome(); }
+    el.disabled = true;
+    await actions[a](d);
+    saveCart(); await render();
+  } catch (err) { toast(err.message); el.disabled = false; }
+});
+
+document.addEventListener('change', async e => {
+  const el = e.target;
+  try {
+    if (el.id === 'lang') { S.lang = el.value; local('bn_lang', S.lang); return render(); }
+    if (el.classList.contains('status')) { await q(sb.rpc('change_status', {p_id:+el.dataset.id, p_status:el.value})); await loadBase(); }
+    else if (el.classList.contains('stock')) await q(sb.from('products').update({stock:+el.value}).eq('id', el.dataset.id));
+    else if (el.classList.contains('myprice')) {
+      if (el.value) await q(sb.from('reseller_prices').upsert({reseller_id:S.user.id, product_id:el.dataset.id, price:+el.value}));
+      else await q(sb.from('reseller_prices').delete().eq('reseller_id', S.user.id).eq('product_id', el.dataset.id));
+      S.stores = {};
+    } else return;
+    if (el.classList.contains('stock')) await loadBase();
+    toast('Saved ✅'); await render();
+  } catch (err) { toast(err.message); render(); }
+});
+
+document.addEventListener('input', e => {
+  const f = e.target.closest('#filter'); if (!f) return;
+  const v = f.elements;
+  $('#results').innerHTML = grid(search(v.q.value, v.cat.value, v.min.value, v.max.value, v.brand.value, v.sort.value));
+});
+
+const forms = {
+  login: async d => { await q(sb.auth.signInWithPassword({email:d.email, password:d.password})); await loadUser(); await loadBase(); },
+  register: async d => { const r = await q(sb.auth.signUp({email:d.email, password:d.password, options:{data:{name:d.name, phone:d.phone}, emailRedirectTo:location.origin + location.pathname}}));
+    if (!r.session) return toast('Check your email to confirm your account, then log in'); await loadUser(); },
+  profile: async d => { await q(sb.from('profiles').update({name:d.name, phone:d.phone}).eq('id', S.user.id)); await loadUser(); toast('Saved ✅'); },
+  password: async d => { await q(sb.auth.updateUser({password:d.password})); toast('Password changed ✅'); },
+  join: async (d, f) => { const file = f.elements.logo.files[0];
+    const logo = file ? await upload(file, 'logos/' + S.user.id) : null;
+    await q(sb.rpc('become_reseller', {p_store:d.store, p_logo:logo})); await loadUser(); },
+  withdraw: async d => { await q(sb.rpc('request_withdrawal', {p_amount:+d.amount, p_upi:d.upi.trim()})); toast('Withdrawal requested'); },
+  review: async (d, f) => { await q(sb.from('reviews').upsert({product_id:f.dataset.id, user_id:S.user.id, rating:+d.rating, body:d.body.trim()}, {onConflict:'product_id,user_id'})); toast('Thank you for the review ⭐'); },
+  order: async d => {
+    const {pay, coupon = '', ...address} = d;
+    const items = S.cart.filter(i => prod(i.id)).map(({id, qty, size, color}) => ({id, qty, size, color}));
+    const orderId = await q(sb.rpc('place_order', {p_items:items, p_address:address, p_pay:pay, p_coupon:coupon, p_slug:S.cart[0]?.slug || ''}));
+    S.cart = []; saveCart(); await loadUser(); await loadBase();
+    location.hash = '#/orders'; toast(`Order #${orderId} placed 🎉`);
+    if (pay === 'online') await payOnline(orderId);
+    if (pay === 'link') toast(`Order #${orderId} placed. Tap Pay with Razorpay to pay.`);
+  },
+  addcat: async d => { await q(sb.from('categories').insert({name:d.name.trim(), icon:d.icon || '🛍️', sort:S.cats.length + 1})); await loadBase(); },
+  addcoupon: async d => { await q(sb.from('coupons').upsert({code:d.code.trim().toUpperCase(), pct:+d.pct})); },
+  payset: async d => { await q(sb.from('settings').update({online_enabled:!!d.online, pay_link:d.pay_link.trim()}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
+  banner: async (d, f) => { const file = f.elements.file.files[0];
+    const row = {banner_title:d.banner_title, banner_text:d.banner_text, whatsapp:d.whatsapp, return_days:+d.return_days};
+    if (d.remove) row.banner_image = '';
+    if (file) row.banner_image = await upload(file, 'banners');
+    await q(sb.from('settings').update(row).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
+  product: async (d, f) => {
+    const row = {name:d.name, brand:d.brand, category_id:+d.category_id, mrp:+d.mrp, price:+d.price, max_price:+d.max_price, stock:+d.stock, description:d.description, specs:d.specs, sizes:d.sizes, colors:d.colors, tags:d.tags, active:!!d.active};
+    if (row.mrp < row.price || row.max_price < row.price) throw new Error('Regular and maximum price cannot be below the offer price');
+    const files = [...f.elements.files.files];
+    if (files.length) row.images = await Promise.all(files.map(x => upload(x, 'products')));
+    await q(f.dataset.id === 'new' ? sb.from('products').insert(row) : sb.from('products').update(row).eq('id', f.dataset.id));
+    await loadBase(); location.hash = '#/admin/products';
+  }
+};
+
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, d = Object.fromEntries(new FormData(f));
+  if (f.id === 'search') return void (location.hash = '#/shop/0//' + encodeURIComponent(d.q));
+  if (f.id === 'filter') return;
+  const button = f.querySelector('button'); if (button) button.disabled = true;
+  try { need(); await forms[f.id](d, f); if (f.id !== 'register' || S.user) await render(); }
+  catch (err) { toast(err.message); }
+  finally { if (button) button.disabled = false; }
+});
+
+addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+setInterval(tick, 1000);
+(async () => {
+  $('#lang').value = S.lang;
+  if (!sb) { $('#notice').hidden = false; $('#notice').textContent = 'Preview mode with sample products. Add your Supabase keys in script.js to go live.'; }
+  try {
+    await loadBase(); await loadUser();
+    sb?.auth.onAuthStateChange(event => { if (event === 'PASSWORD_RECOVERY') setTimeout(async () => { await loadUser(); location.hash = '#/account'; toast('Set your new password below'); }); });
+  } catch (e) { toast(e.message); }
+  render();
+})();
+
+/* ---------- install as app ---------- */
+let installEvent;
+const installButton = $('#install');
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (installButton) {
+  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  installButton.hidden = !!installed;
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; });
+  addEventListener('appinstalled', () => { installButton.hidden = true; });
+  installButton.onclick = async () => {
+    if (installEvent) { installEvent.prompt(); await installEvent.userChoice; installEvent = null; }
+    else alert('To install: open this website in Chrome, tap the ⋮ menu, then "Add to Home screen" or "Install app". On iPhone: Safari > Share > Add to Home Screen.');
+  };
+}
