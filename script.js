@@ -1,7 +1,7 @@
-
 /* Supabase keys are in config.js */
 const ADMIN = !!window.ADMIN_PANEL;
 const sb = SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const recovering = location.hash.includes('type=recovery');
 const STATUSES = ['Order Placed','Confirmed','Processing','Shipped','Out for Delivery','Delivered','Cancelled','Returned','Refunded'];
 const NEXT = {'Order Placed':['Confirmed','Cancelled'],'Confirmed':['Processing','Cancelled'],'Processing':['Shipped','Cancelled'],
   'Shipped':['Out for Delivery','Returned'],'Out for Delivery':['Delivered','Returned'],'Delivered':['Returned'],
@@ -225,7 +225,7 @@ const pages = {
   async admin (tab = 'dashboard') {
     if (!sb) return needLogin();
     if (!isAdmin()) return '<h2>Admins only</h2><p class="box">Log in with an admin account.</p>';
-    const tabs = ['dashboard','products','stock','categories','orders','payments','customers','resellers','withdrawals','coupons','banner','reports'];
+    const tabs = ['dashboard','products','stock','categories','orders','payments','customers','resellers','withdrawals','coupons','banner','reports','password'];
     const nav = `<h2>Admin control room</h2><div class="chips">${tabs.map((x, i) => `<a class="g${i % 6} ${x === tab ? 'on' : ''}" href="#/admin/${x}">${x}</a>`).join('')}</div>`;
     let body = '';
     const allOrders = () => q(sb.from('orders').select('*, order_items(*)').order('id', {ascending:false}).limit(500));
@@ -249,7 +249,10 @@ const pages = {
     }
     if (tab === 'payments') {
       const orders = await allOrders();
-      body = `<form id="payset" class="box"><label><input type="checkbox" name="online" ${S.settings.online_enabled ? 'checked' : ''}> Enable online payment (deploy the razorpay function first)</label>${field('pay_link','Razorpay live payment link (razorpay.me or rzp.io)', S.settings.pay_link, 'type="url" placeholder="https://razorpay.me/@yourname"')}<button>Save</button></form>`
+      const keyId = (await sb.rpc('razorpay_key_id')).data;
+      body = `<form id="rzpkeys" class="box"><h3>🔑 Razorpay API keys</h3><p>${keyId ? 'Saved Key ID: <b>' + esc(keyId) + '</b> (secret is hidden)' : 'No keys saved yet'}</p>
+        ${field('key_id','Key ID','','required placeholder="rzp_live_..." autocomplete="off"')}${field('key_secret','Key Secret','','required type="password" autocomplete="new-password"')}<button>Save keys</button></form>
+        <form id="payset" class="box"><label><input type="checkbox" name="online" ${S.settings.online_enabled ? 'checked' : ''}> Enable online payment (deploy the razorpay function first)</label>${field('pay_link','Razorpay live payment link (razorpay.me or rzp.io)', S.settings.pay_link, 'type="url" placeholder="https://razorpay.me/@yourname"')}<button>Save</button></form>`
         + table(['Order','Method','Amount','Payment','Gateway ID'], orders.map(o => `<tr><td>#${o.id}</td><td>${o.pay_method}</td><td>${inr(o.total)}</td><td><span class="pill">${o.pay_status}</span></td><td>${esc(o.rzp_payment_id || '')}${o.pay_method === 'link' && o.pay_status === 'unpaid' && o.status === 'Order Placed' ? `<button class="teal" data-a="paid" data-id="${o.id}">Mark paid</button>` : ''}</td></tr>`));
     }
     if (tab === 'customers' || tab === 'resellers') {
@@ -268,6 +271,7 @@ const pages = {
     if (tab === 'banner') { const s = S.settings;
       body = `<form id="banner" class="box">${field('banner_title','Headline', s.banner_title)}${field('banner_text','Text', s.banner_text)}<label>Banner image (optional)<br><input name="file" type="file" accept="image/*"></label>
         <label><input type="checkbox" name="remove"> Remove current image</label>${field('whatsapp','Support WhatsApp (with 91)', s.whatsapp, 'pattern="91[6-9][0-9]{9}"')}${field('return_days','Return window (days)', s.return_days, 'required type="number" min="0"')}<button>Save</button></form>`; }
+    if (tab === 'password') body = `<form id="password" class="box"><h3>🔑 Change admin password</h3><p>${esc(S.profile.email)}</p>${field('password','New password (8+ characters)','','required type="password" minlength="8" autocomplete="new-password"')}<button>Change password</button></form><button class="alt" data-a="logout">Log out</button>`;
     return nav + body;
   },
   async edit (id) {
@@ -296,7 +300,7 @@ async function render() {
   document.title = ADMIN ? 'BazaarNova Admin' : 'BazaarNova | Shop and Resell in India';
   let html;
   try {
-    html = ADMIN && sb && !S.user ? `<form id="login" class="box"><h3>🔐 Admin login</h3>${field('email','Email','','required type="email"')}${field('password','Password','','required type="password"')}<button>Log in</button></form>`
+    html = ADMIN && sb && !S.user ? `<form id="login" class="box"><h3>🔐 Admin login</h3>${field('email','Email','','required type="email"')}${field('password','Password','','required type="password"')}<button>Log in</button><button type="button" class="alt" data-a="forgot">Forgot / reset password</button></form>`
       : ADMIN && sb && !isAdmin() ? '<div class="box"><h3>This account is not an admin</h3><button data-a="logout">Log out</button></div>'
       : await (pages[page] || pages[''])(a, b, c);
   }
@@ -471,6 +475,7 @@ const forms = {
   },
   addcat: async d => { await q(sb.from('categories').insert({name:d.name.trim(), icon:d.icon || '🛍️', sort:S.cats.length + 1})); await loadBase(); },
   addcoupon: async d => { await q(sb.from('coupons').upsert({code:d.code.trim().toUpperCase(), pct:+d.pct})); },
+  rzpkeys: async d => { await q(sb.rpc('set_razorpay_keys', {p_key_id:d.key_id.trim(), p_key_secret:d.key_secret.trim()})); toast('Keys saved ✅'); },
   payset: async d => { await q(sb.from('settings').update({online_enabled:!!d.online, pay_link:d.pay_link.trim()}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   banner: async (d, f) => { const file = f.elements.file.files[0];
     const row = {banner_title:d.banner_title, banner_text:d.banner_text, whatsapp:d.whatsapp, return_days:+d.return_days};
@@ -505,7 +510,7 @@ setInterval(tick, 1000);
   if (!sb) { $('#notice').hidden = false; $('#notice').textContent = 'Preview mode with sample products. Add your Supabase keys in script.js to go live.'; }
   try {
     await loadBase(); await loadUser();
-    sb?.auth.onAuthStateChange(event => { if (event === 'PASSWORD_RECOVERY') setTimeout(async () => { await loadUser(); location.hash = '#/account'; toast('Set your new password below'); }); });
+    if (recovering && S.user) { history.replaceState(null, '', ADMIN ? '#/admin/password' : '#/account'); toast('Set your new password below'); }
   } catch (e) { toast(e.message); }
   render();
 })();
