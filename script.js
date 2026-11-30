@@ -70,6 +70,16 @@ async function store(slug) {
 
 /* ---------- view pieces ---------- */
 const youtubeId = url => String(url || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/|live\/))([A-Za-z0-9_-]{11})/)?.[1] || '';
+function video(url) {
+  const yt = youtubeId(url);
+  if (yt) return {site:'YouTube', embed:'https://www.youtube-nocookie.com/embed/' + yt, link:'https://youtu.be/' + yt};
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:' && /^((www|m|web)\.)?facebook\.com$|^fb\.watch$/.test(u.hostname))
+      return {site:'Facebook', embed:'https://www.facebook.com/plugins/video.php?show_text=false&href=' + encodeURIComponent(u.href), link:u.href};
+  } catch {}
+  return null;
+}
 const prod = id => S.products.find(p => p.id === id);
 const priceFor = (p, st) => st?.prices[p.id] && st.id !== S.user?.id ? Math.min(p.max_price, Math.max(p.price, st.prices[p.id])) : p.price;
 const catIndex = id => Math.max(0, S.cats.findIndex(c => c.id === id));
@@ -156,7 +166,7 @@ const pages = {
       <p>${esc(p.description)}</p><p><span class="pill">${p.stock > 0 ? p.stock + ' in stock' : 'Out of stock'}</span> ${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} sold</span>` : ''}</p>${options('sizes','Size')}${options('colors','Colour')}
       <div class="buy"><button data-a="add" data-id="${p.id}" data-s="${s}" ${p.stock < 1 ? 'disabled' : ''}>🛒 ${t('add')}</button><button class="teal" data-a="buy" data-id="${p.id}" data-s="${s}" ${p.stock < 1 ? 'disabled' : ''}>⚡ ${t('buy')}</button></div>
       <button class="alt" data-a="wish" data-id="${p.id}">${S.wish.includes(p.id) ? '♥ Saved' : '♡ ' + t('wishlist')}</button><button class="alt" data-a="share" data-id="${p.id}" data-s="${s}">📤 Share photo and details</button>
-      ${youtubeId(p.video_url) ? `<div class="box"><h3>▶️ Product video</h3><iframe class="video" src="https://www.youtube-nocookie.com/embed/${youtubeId(p.video_url)}" title="Product video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe><a href="https://youtu.be/${youtubeId(p.video_url)}" target="_blank" rel="noopener">Open in YouTube ↗</a></div>` : ''}
+      ${video(p.video_url) ? `<div class="box"><h3>▶️ Product video</h3><iframe class="video" src="${esc(video(p.video_url).embed)}" title="Product video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe><a class="btn alt" href="${esc(video(p.video_url).link)}" target="_blank" rel="noopener">Watch on ${video(p.video_url).site} ↗</a></div>` : ''}
       <div class="box"><h3>📋 Specifications</h3><ul style="padding-left:18px">${String(p.specs || '').split(';').filter(x => x.trim()).map(x => `<li>${esc(x.trim())}</li>`).join('') || '<li>Not provided</li>'}</ul></div>
       <div class="box"><h3>🚚 Delivery</h3><p>${deliveryText()}. Estimated 4–7 days. Returns within ${S.settings.return_days} days of delivery.</p></div></div></div>
     <h2>Reviews</h2>${reviewList(reviews)}
@@ -295,7 +305,7 @@ const pages = {
       <label>Description<br><textarea name="description" rows="3">${esc(p.description)}</textarea></label>${field('specs','Specifications (separate with ;)', p.specs, '')}
       ${field('sizes','Sizes (comma separated)', p.sizes, '')}${field('colors','Colours (comma separated)', p.colors, '')}${field('tags','Home sections: trending,best,new,today,flash,deal', p.tags, '')}
       ${[0, 1, 2].map(i => `<label>📷 Photo ${i + 1}${i ? ' (optional)' : ' (main)'}<br>${p.images?.[i] ? `<img src="${esc(p.images[i])}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:12px"> <input type="checkbox" name="remove${i}"> Remove<br>` : ''}<input name="photo${i}" type="file" accept="image/*"></label>`).join('')}
-      ${field('video_url','YouTube video link (optional)', p.video_url, 'type="url" placeholder="https://youtu.be/..."')}
+      ${field('video_url','YouTube or Facebook video link (optional)', p.video_url, 'type="url" placeholder="https://youtu.be/..."')}
       <label><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Visible in shop</label><button>Save product</button></form>`;
   }
 };
@@ -355,7 +365,7 @@ async function copy(text) {
 }
 function shareText(p, slug, price) {
   return [`🛍️ ${p.name}`, `Price: ${inr(price)}` + (p.mrp > price ? ` (MRP ${inr(p.mrp)})` : ''), p.description,
-    p.sizes && `Sizes: ${p.sizes}`, p.colors && `Colours: ${p.colors}`, youtubeId(p.video_url) && `Video: https://youtu.be/${youtubeId(p.video_url)}`, `Order here: ${link(p, slug)}`].filter(Boolean).join('\n');
+    p.sizes && `Sizes: ${p.sizes}`, p.colors && `Colours: ${p.colors}`, video(p.video_url) && `Video: ${video(p.video_url).link}`, `Order here: ${link(p, slug)}`].filter(Boolean).join('\n');
 }
 /* Photos are fetched when the page is shown, so the share sheet can open straight from the tap */
 const photos = {};
@@ -510,7 +520,7 @@ const forms = {
     const row = {name:d.name, brand:d.brand, category_id:+d.category_id, mrp:+d.mrp, price:+d.price, max_price:+d.max_price, stock:+d.stock, description:d.description, specs:d.specs, sizes:d.sizes, colors:d.colors, tags:d.tags, active:!!d.active};
     if (row.mrp < row.price || row.max_price < row.price) throw new Error('Regular and maximum price cannot be below the offer price');
     row.video_url = d.video_url.trim();
-    if (row.video_url && !youtubeId(row.video_url)) throw new Error('Paste a YouTube video link');
+    if (row.video_url && !video(row.video_url)) throw new Error('Paste a YouTube or Facebook video link');
     const images = [...(prod(f.dataset.id)?.images || [])];
     for (const i of [0, 1, 2]) {
       const file = f.elements['photo' + i].files[0];
