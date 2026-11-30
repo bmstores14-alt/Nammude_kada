@@ -69,6 +69,7 @@ async function store(slug) {
 }
 
 /* ---------- view pieces ---------- */
+const youtubeId = url => String(url || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|embed\/|live\/))([A-Za-z0-9_-]{11})/)?.[1] || '';
 const prod = id => S.products.find(p => p.id === id);
 const priceFor = (p, st) => st?.prices[p.id] && st.id !== S.user?.id ? Math.min(p.max_price, Math.max(p.price, st.prices[p.id])) : p.price;
 const catIndex = id => Math.max(0, S.cats.findIndex(c => c.id === id));
@@ -101,6 +102,10 @@ const search = (text, cat, min, max, brand, sort) => {
   if (sort === 'high') out.sort((a, b) => b.price - a.price);
   return out;
 };
+const shipFee = () => S.settings.ship_fee ?? 49;
+const freeAbove = () => S.settings.free_above ?? 499;
+const delivery = total => freeAbove() > 0 && total >= freeAbove() ? 0 : shipFee();
+const deliveryText = () => !shipFee() ? 'Free delivery' : freeAbove() > 0 ? `Free delivery from ${inr(freeAbove())}, otherwise ${inr(shipFee())}` : `Delivery charge ${inr(shipFee())}`;
 const cartLines = async () => Promise.all(S.cart.filter(i => prod(i.id)).map(async i => { const st = await store(i.slug); return {...i, p:prod(i.id), unit:priceFor(prod(i.id), st)}; }));
 const needLogin = () => !sb ? '<div class="box"><h3>🔑 Connect Supabase to use this page</h3><p>Add your project URL and anon key at the top of script.js, and run schema.sql in Supabase.</p></div>' : authForms();
 const authForms = () => `<div class="two"><form id="login" class="box"><h3>👋 Log in</h3>${field('email','Email','','required type="email"')}${field('password','Password','','required type="password"')}<button>Log in</button><button type="button" class="alt" data-a="forgot">Forgot password?</button></form>
@@ -118,7 +123,7 @@ const pages = {
     return `<section class="hero"><div class="copy"><h1>${esc(s.banner_title)}</h1><p>${esc(s.banner_text)}</p>
       <a class="btn sun" href="#/shop">${t('shopnow')} →</a> <a class="btn alt" href="#/reseller">${t('become')}</a></div>
       ${s.banner_image ? `<img class="banner-img" src="${esc(s.banner_image)}" alt="">` : '<span class="float a">🛍️</span><span class="float b">👟</span><span class="float c">🎧</span>'}</section>
-    <div class="promos"><a class="promo g2" href="#/shop"><b>Free delivery 🚚</b>On orders from ₹499</a><a class="promo g1" href="#/reseller"><b>Earn from home 💰</b>No stock needed</a><a class="promo g3" href="#/orders"><b>Track live 📦</b>Every order, every step</a></div>
+    <div class="promos"><a class="promo g2" href="#/shop"><b>Delivery 🚚</b>${deliveryText()}</a><a class="promo g1" href="#/reseller"><b>Earn from home 💰</b>No stock needed</a><a class="promo g3" href="#/orders"><b>Track live 📦</b>Every order, every step</a></div>
     <h2>Shop by category</h2>${catTiles()}
     ${tag('flash').length ? `<section class="flash"><h2>⚡ Flash sale <small>ends in</small> <span id="timer"></span></h2>${grid(tag('flash').slice(0, 4))}</section>` : ''}
     ${Object.entries(TAGS).map(([k, title]) => section(title, tag(k))).join('')}
@@ -151,8 +156,9 @@ const pages = {
       <p>${esc(p.description)}</p><p><span class="pill">${p.stock > 0 ? p.stock + ' in stock' : 'Out of stock'}</span> ${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} sold</span>` : ''}</p>${options('sizes','Size')}${options('colors','Colour')}
       <div class="buy"><button data-a="add" data-id="${p.id}" data-s="${s}" ${p.stock < 1 ? 'disabled' : ''}>🛒 ${t('add')}</button><button class="teal" data-a="buy" data-id="${p.id}" data-s="${s}" ${p.stock < 1 ? 'disabled' : ''}>⚡ ${t('buy')}</button></div>
       <button class="alt" data-a="wish" data-id="${p.id}">${S.wish.includes(p.id) ? '♥ Saved' : '♡ ' + t('wishlist')}</button><button class="alt" data-a="share" data-id="${p.id}" data-s="${s}">📤 Share photo and details</button>
+      ${youtubeId(p.video_url) ? `<div class="box"><h3>▶️ Product video</h3><iframe class="video" src="https://www.youtube-nocookie.com/embed/${youtubeId(p.video_url)}" title="Product video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe><a href="https://youtu.be/${youtubeId(p.video_url)}" target="_blank" rel="noopener">Open in YouTube ↗</a></div>` : ''}
       <div class="box"><h3>📋 Specifications</h3><ul style="padding-left:18px">${String(p.specs || '').split(';').filter(x => x.trim()).map(x => `<li>${esc(x.trim())}</li>`).join('') || '<li>Not provided</li>'}</ul></div>
-      <div class="box"><h3>🚚 Delivery</h3><p>Free from ₹499, otherwise ₹49. Estimated 4–7 days. Returns within ${S.settings.return_days} days of delivery.</p></div></div></div>
+      <div class="box"><h3>🚚 Delivery</h3><p>${deliveryText()}. Estimated 4–7 days. Returns within ${S.settings.return_days} days of delivery.</p></div></div></div>
     <h2>Reviews</h2>${reviewList(reviews)}
     ${S.user ? `<form id="review" class="box" data-id="${p.id}"><h3>Rate this product (after delivery)</h3><select name="rating"><option value="5">★★★★★</option><option value="4">★★★★</option><option value="3">★★★</option><option value="2">★★</option><option value="1">★</option></select><textarea name="body" required maxlength="1000" placeholder="Your review"></textarea><button>Submit review</button></form>` : ''}
     ${section('Related products', S.products.filter(x => x.active && x.category_id === p.category_id && x.id !== id).slice(0, 4))}`;
@@ -170,7 +176,7 @@ const pages = {
     if (!S.user) return '<h2>Log in to checkout</h2>' + needLogin();
     const lines = await cartLines(); if (!lines.length) return pages.cart();
     const total = lines.reduce((s, i) => s + i.unit * i.qty, 0), a = S.profile.address || {};
-    return `<h2>Checkout</h2><div class="box"><b>Items: ${inr(total)}</b> + delivery ${inr(total >= 499 ? 0 : 49)} (coupon discount is applied when the order is placed)</div>
+    return `<h2>Checkout</h2><div class="box"><b>Items: ${inr(total)}</b> + delivery ${inr(delivery(total))} (coupon discount is applied when the order is placed)</div>
     <form id="order" class="box"><h3>📍 Delivery address</h3>${field('name','Full name', a.name || S.profile.name)}${field('phone','Mobile', a.phone || S.profile.phone, PHONE)}${field('line','House, street, area', a.line)}
       ${field('city','City / town', a.city)}${field('state','State', a.state || 'Kerala')}${field('pin','PIN code', a.pin, 'required pattern="[1-9][0-9]{5}" inputmode="numeric" maxlength="6"')}
       ${lines[0].slug ? '' : field('coupon','Coupon code (optional)','','')}
@@ -225,7 +231,7 @@ const pages = {
   async admin (tab = 'dashboard') {
     if (!sb) return needLogin();
     if (!isAdmin()) return '<h2>Admins only</h2><p class="box">Log in with an admin account.</p>';
-    const tabs = ['dashboard','products','stock','categories','orders','payments','customers','resellers','withdrawals','coupons','banner','reports','password'];
+    const tabs = ['dashboard','products','stock','categories','orders','payments','customers','resellers','withdrawals','coupons','banner','reports','settings','password'];
     const nav = `<h2>Admin control room</h2><div class="chips">${tabs.map((x, i) => `<a class="g${i % 6} ${x === tab ? 'on' : ''}" href="#/admin/${x}">${x}</a>`).join('')}</div>`;
     let body = '';
     const allOrders = () => q(sb.from('orders').select('*, order_items(*)').order('id', {ascending:false}).limit(500));
@@ -270,7 +276,12 @@ const pages = {
     }
     if (tab === 'banner') { const s = S.settings;
       body = `<form id="banner" class="box">${field('banner_title','Headline', s.banner_title)}${field('banner_text','Text', s.banner_text)}<label>Banner image (optional)<br><input name="file" type="file" accept="image/*"></label>
-        <label><input type="checkbox" name="remove"> Remove current image</label>${field('whatsapp','Support WhatsApp (with 91)', s.whatsapp, 'pattern="91[6-9][0-9]{9}"')}${field('return_days','Return window (days)', s.return_days, 'required type="number" min="0"')}<button>Save</button></form>`; }
+        <label><input type="checkbox" name="remove"> Remove current image</label><button>Save</button></form>`; }
+    if (tab === 'settings') body = `<form id="shopset" class="box"><h3>⚙️ Shop settings</h3>
+      ${field('whatsapp','WhatsApp support number (10 digits)', String(S.settings.whatsapp || '').replace(/^91(?=\d{10}$)/, ''), 'pattern="[6-9][0-9]{9}" inputmode="numeric" maxlength="10"')}
+      ${field('ship_fee','Delivery charge ₹ (0 = always free)', shipFee(), 'required type="number" min="0"')}
+      ${field('free_above','Free delivery for orders from ₹ (0 = no free offer)', freeAbove(), 'required type="number" min="0"')}
+      ${field('return_days','Return window (days)', S.settings.return_days, 'required type="number" min="0"')}<button>Save settings</button></form>`;
     if (tab === 'password') body = `<form id="password" class="box"><h3>🔑 Change admin password</h3><p>${esc(S.profile.email)}</p>${field('password','New password (8+ characters)','','required type="password" minlength="8" autocomplete="new-password"')}<button>Change password</button></form><button class="alt" data-a="logout">Log out</button>`;
     return nav + body;
   },
@@ -283,7 +294,8 @@ const pages = {
       ${field('mrp','Regular price', p.mrp, num)}${field('price','Offer price (reseller base price)', p.price, num)}${field('max_price','Maximum reseller price', p.max_price, num)}${field('stock','Stock', p.stock, 'required type="number" min="0"')}
       <label>Description<br><textarea name="description" rows="3">${esc(p.description)}</textarea></label>${field('specs','Specifications (separate with ;)', p.specs, '')}
       ${field('sizes','Sizes (comma separated)', p.sizes, '')}${field('colors','Colours (comma separated)', p.colors, '')}${field('tags','Home sections: trending,best,new,today,flash,deal', p.tags, '')}
-      <label>Upload images (replaces current ones)<br><input name="files" type="file" accept="image/*" multiple></label>
+      ${[0, 1, 2].map(i => `<label>📷 Photo ${i + 1}${i ? ' (optional)' : ' (main)'}<br>${p.images?.[i] ? `<img src="${esc(p.images[i])}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:12px"> <input type="checkbox" name="remove${i}"> Remove<br>` : ''}<input name="photo${i}" type="file" accept="image/*"></label>`).join('')}
+      ${field('video_url','YouTube video link (optional)', p.video_url, 'type="url" placeholder="https://youtu.be/..."')}
       <label><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Visible in shop</label><button>Save product</button></form>`;
   }
 };
@@ -314,6 +326,7 @@ function chrome() {
   document.querySelectorAll('.count').forEach(e => e.textContent = S.cart.reduce((s, i) => s + i.qty, 0));
   document.querySelectorAll('[data-t]').forEach(e => e.textContent = t(e.dataset.t));
   if (ADMIN) { $('#logout').hidden = !S.user; return; }
+  const strip = $('.strip'); if (strip) strip.textContent = `🚚 ${deliveryText()}  •  💵 Cash on Delivery  •  💰 Resell and earn`;
   const wa = S.settings.whatsapp;
   $('#wa').hidden = false;
   $('#wa').href = 'https://wa.me/' + (wa || '') + '?text=' + encodeURIComponent('Hi, I need help with my order');
@@ -342,7 +355,7 @@ async function copy(text) {
 }
 function shareText(p, slug, price) {
   return [`🛍️ ${p.name}`, `Price: ${inr(price)}` + (p.mrp > price ? ` (MRP ${inr(p.mrp)})` : ''), p.description,
-    p.sizes && `Sizes: ${p.sizes}`, p.colors && `Colours: ${p.colors}`, `Order here: ${link(p, slug)}`].filter(Boolean).join('\n');
+    p.sizes && `Sizes: ${p.sizes}`, p.colors && `Colours: ${p.colors}`, youtubeId(p.video_url) && `Video: https://youtu.be/${youtubeId(p.video_url)}`, `Order here: ${link(p, slug)}`].filter(Boolean).join('\n');
 }
 /* Photos are fetched when the page is shown, so the share sheet can open straight from the tap */
 const photos = {};
@@ -365,7 +378,17 @@ async function share(p, slug, network, price) {
   if (file) { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); }
   await copy(text);
 }
+async function shrink(file) {
+  try {
+    const img = await createImageBitmap(file), scale = Math.min(1, 1400 / Math.max(img.width, img.height));
+    const canvas = Object.assign(document.createElement('canvas'), {width:Math.round(img.width * scale), height:Math.round(img.height * scale)});
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.85));
+    return blob ? new File([blob], 'photo.jpg', {type:'image/jpeg'}) : file;
+  } catch { return file; }
+}
 async function upload(file, folder) {
+  file = await shrink(file);
   if (file.size > 3 * 1024 * 1024) throw new Error('Each image must be under 3 MB');
   const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${file.name.split('.').pop().toLowerCase()}`;
   await q(sb.storage.from('images').upload(path, file));
@@ -476,17 +499,25 @@ const forms = {
   addcat: async d => { await q(sb.from('categories').insert({name:d.name.trim(), icon:d.icon || '🛍️', sort:S.cats.length + 1})); await loadBase(); },
   addcoupon: async d => { await q(sb.from('coupons').upsert({code:d.code.trim().toUpperCase(), pct:+d.pct})); },
   rzpkeys: async d => { await q(sb.rpc('set_razorpay_keys', {p_key_id:d.key_id.trim(), p_key_secret:d.key_secret.trim()})); toast('Keys saved ✅'); },
+  shopset: async d => { await q(sb.from('settings').update({whatsapp:d.whatsapp ? '91' + d.whatsapp : '', ship_fee:+d.ship_fee, free_above:+d.free_above, return_days:+d.return_days}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   payset: async d => { await q(sb.from('settings').update({online_enabled:!!d.online, pay_link:d.pay_link.trim()}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   banner: async (d, f) => { const file = f.elements.file.files[0];
-    const row = {banner_title:d.banner_title, banner_text:d.banner_text, whatsapp:d.whatsapp, return_days:+d.return_days};
+    const row = {banner_title:d.banner_title, banner_text:d.banner_text};
     if (d.remove) row.banner_image = '';
     if (file) row.banner_image = await upload(file, 'banners');
     await q(sb.from('settings').update(row).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   product: async (d, f) => {
     const row = {name:d.name, brand:d.brand, category_id:+d.category_id, mrp:+d.mrp, price:+d.price, max_price:+d.max_price, stock:+d.stock, description:d.description, specs:d.specs, sizes:d.sizes, colors:d.colors, tags:d.tags, active:!!d.active};
     if (row.mrp < row.price || row.max_price < row.price) throw new Error('Regular and maximum price cannot be below the offer price');
-    const files = [...f.elements.files.files];
-    if (files.length) row.images = await Promise.all(files.map(x => upload(x, 'products')));
+    row.video_url = d.video_url.trim();
+    if (row.video_url && !youtubeId(row.video_url)) throw new Error('Paste a YouTube video link');
+    const images = [...(prod(f.dataset.id)?.images || [])];
+    for (const i of [0, 1, 2]) {
+      const file = f.elements['photo' + i].files[0];
+      if (file) images[i] = await upload(file, 'products');
+      else if (d['remove' + i]) images[i] = null;
+    }
+    row.images = images.filter(Boolean);
     await q(f.dataset.id === 'new' ? sb.from('products').insert(row) : sb.from('products').update(row).eq('id', f.dataset.id));
     await loadBase(); location.hash = '#/admin/products';
   }
