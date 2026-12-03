@@ -94,7 +94,7 @@ function card(p, st) {
   return `<article class="card">${off > 0 ? `<span class="badge">${off}% OFF</span>` : ''}
     <button class="heart" data-a="wish" data-id="${p.id}" aria-label="Wishlist">${wished ? '♥' : '♡'}</button>
     <a class="frame" href="#/product/${p.id}${slug ? '/' + slug : ''}"><img class="pic" loading="lazy" src="${esc(picture(p))}" alt="${esc(p.name)}"></a>
-    <div class="body"><small>${esc(p.brand)}</small><h3>${esc(p.name)}</h3><div><span class="price">${inr(price)}</span>${off > 0 ? `<del>${inr(p.mrp)}</del>` : ''}</div>${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} sold</span>` : ''}
+    <div class="body"><small>${esc(p.brand)}</small><h3>${esc(p.name)}</h3><div><span class="price">${inr(price)}</span>${off > 0 ? `<del>${inr(p.mrp)}</del>` : ''}</div>${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} bought</span>` : ''}
     <button data-a="add" data-id="${p.id}" data-s="${esc(slug)}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'Sold out' : t('add')}</button><button class="alt" data-a="share" data-id="${p.id}" data-s="${esc(slug)}">📤 Share</button></div></article>`;
 }
 const grid = (a, st) => a.length ? `<div class="grid">${a.map(p => card(p, st)).join('')}</div>` : '<p class="box">Nothing here yet 🌈</p>';
@@ -163,7 +163,7 @@ const pages = {
     return `<div class="two"><div><img id="main" class="pic" src="${esc(picture(p))}" alt="${esc(p.name)}">${count > 1 ? `<div class="thumbs">${p.images.map((u, i) => `<img data-a="thumb" src="${esc(u)}" alt="View ${i + 1}">`).join('')}</div>` : ''}</div>
     <div><h2>${esc(p.name)}</h2>${st ? `<p>Sold by <a href="#/store/${s}"><b>${esc(st.store_name)}</b></a></p>` : ''}
       <span class="price">${inr(price)}</span><del>${inr(p.mrp)}</del>${off > 0 ? `<span class="off">${off}% off</span>` : ''}
-      <p>${esc(p.description)}</p><p><span class="pill">${p.stock > 0 ? p.stock + ' in stock' : 'Out of stock'}</span> ${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} sold</span>` : ''}</p>${options('sizes','Size')}${options('colors','Colour')}
+      <p>${esc(p.description)}</p><p><span class="pill">${p.stock > 0 ? p.stock + ' in stock' : 'Out of stock'}</span> ${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} bought</span>` : ''}</p>${options('sizes','Size')}${options('colors','Colour')}
       <div class="buy"><button data-a="add" data-id="${p.id}" data-s="${s}" ${p.stock < 1 ? 'disabled' : ''}>🛒 ${t('add')}</button><button class="teal" data-a="buy" data-id="${p.id}" data-s="${s}" ${p.stock < 1 ? 'disabled' : ''}>⚡ ${t('buy')}</button></div>
       <button class="alt" data-a="wish" data-id="${p.id}">${S.wish.includes(p.id) ? '♥ Saved' : '♡ ' + t('wishlist')}</button><button class="alt" data-a="share" data-id="${p.id}" data-s="${s}">📤 Share photo and details</button>
       ${video(p.video_url) ? `<div class="box"><h3>▶️ Product video</h3><iframe class="video" src="${esc(video(p.video_url).embed)}" title="Product video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe><a class="btn alt" href="${esc(video(p.video_url).link)}" target="_blank" rel="noopener">Watch on ${video(p.video_url).site} ↗</a></div>` : ''}
@@ -186,11 +186,13 @@ const pages = {
     if (!S.user) return '<h2>Log in to checkout</h2>' + needLogin();
     const lines = await cartLines(); if (!lines.length) return pages.cart();
     const total = lines.reduce((s, i) => s + i.unit * i.qty, 0), a = S.profile.address || {};
+    const noCod = lines.some(i => i.p.cod_allowed === false);
+    const noPay = noCod && !S.settings.online_enabled && !S.settings.pay_link;
     return `<h2>Checkout</h2><div class="box"><b>Items: ${inr(total)}</b> + delivery ${inr(delivery(total))} (coupon discount is applied when the order is placed)</div>
     <form id="order" class="box"><h3>📍 Delivery address</h3>${field('name','Full name', a.name || S.profile.name)}${field('phone','Mobile', a.phone || S.profile.phone, PHONE)}${field('line','House, street, area', a.line)}
       ${field('city','City / town', a.city)}${field('state','State', a.state || 'Kerala')}${field('pin','PIN code', a.pin, 'required pattern="[1-9][0-9]{5}" inputmode="numeric" maxlength="6"')}
       ${lines[0].slug ? '' : field('coupon','Coupon code (optional)','','')}
-      <label>Payment method<br><select name="pay"><option value="cod">💵 Cash on Delivery</option>${S.settings.online_enabled ? '<option value="online">💳 Razorpay (UPI, card, net banking)</option>' : ''}${S.settings.pay_link ? '<option value="link">🔗 Razorpay payment link</option>' : ''}</select></label><button class="teal">Place order</button></form>`;
+      <label>Payment method<br><select name="pay">${noCod ? '' : '<option value="cod">💵 Cash on Delivery</option>'}${S.settings.online_enabled ? '<option value="online">💳 Razorpay (UPI, card, net banking)</option>' : ''}${S.settings.pay_link ? '<option value="link">🔗 Razorpay payment link</option>' : ''}</select></label>${noCod ? '<p class="pill" style="background:#fff0d6;color:#8a4b00">Cash on Delivery is not available for an item in your cart. Pay online.</p>' : ''}${noPay ? '<p><b>Online payment is not set up yet. Please contact us.</b></p>' : ''}<button class="teal" ${noPay ? 'disabled' : ''}>Place order</button></form>`;
   },
   async orders () {
     if (!S.user) return needLogin();
@@ -306,6 +308,7 @@ const pages = {
       ${field('sizes','Sizes (comma separated)', p.sizes, '')}${field('colors','Colours (comma separated)', p.colors, '')}${field('tags','Home sections: trending,best,new,today,flash,deal', p.tags, '')}
       ${[0, 1, 2].map(i => `<label>📷 Photo ${i + 1}${i ? ' (optional)' : ' (main)'}<br>${p.images?.[i] ? `<img src="${esc(p.images[i])}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:12px"> <input type="checkbox" name="remove${i}"> Remove<br>` : ''}<input name="photo${i}" type="file" accept="image/*"></label>`).join('')}
       ${field('video_url','YouTube or Facebook video link (optional)', p.video_url, 'type="url" placeholder="https://youtu.be/..."')}
+      <label><input type="checkbox" name="cod_allowed" ${p.cod_allowed !== false ? 'checked' : ''}> Allow Cash on Delivery for this product</label>
       <label><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Visible in shop</label><button>Save product</button></form>`;
   }
 };
@@ -517,7 +520,7 @@ const forms = {
     if (file) row.banner_image = await upload(file, 'banners');
     await q(sb.from('settings').update(row).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   product: async (d, f) => {
-    const row = {name:d.name, brand:d.brand, category_id:+d.category_id, mrp:+d.mrp, price:+d.price, max_price:+d.max_price, stock:+d.stock, description:d.description, specs:d.specs, sizes:d.sizes, colors:d.colors, tags:d.tags, active:!!d.active};
+    const row = {name:d.name, brand:d.brand, category_id:+d.category_id, mrp:+d.mrp, price:+d.price, max_price:+d.max_price, stock:+d.stock, description:d.description, specs:d.specs, sizes:d.sizes, colors:d.colors, tags:d.tags, active:!!d.active, cod_allowed:!!d.cod_allowed};
     if (row.mrp < row.price || row.max_price < row.price) throw new Error('Regular and maximum price cannot be below the offer price');
     row.video_url = d.video_url.trim();
     if (row.video_url && !video(row.video_url)) throw new Error('Paste a YouTube or Facebook video link');
