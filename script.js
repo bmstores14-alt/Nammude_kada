@@ -115,7 +115,7 @@ const search = (text, cat, min, max, brand, sort) => {
 const shipFee = () => S.settings.ship_fee ?? 49;
 const freeAbove = () => S.settings.free_above ?? 499;
 const delivery = total => freeAbove() > 0 && total >= freeAbove() ? 0 : shipFee();
-const deliveryText = () => !shipFee() ? 'Free delivery' : freeAbove() > 0 ? `Free delivery from ${inr(freeAbove())}, otherwise ${inr(shipFee())}` : `Delivery charge ${inr(shipFee())}`;
+const deliveryText = () => S.settings.shiprocket_enabled ? 'Delivery charge by pincode, shown at checkout' : !shipFee() ? 'Free delivery' : freeAbove() > 0 ? `Free delivery from ${inr(freeAbove())}, otherwise ${inr(shipFee())}` : `Delivery charge ${inr(shipFee())}`;
 const cartLines = async () => Promise.all(S.cart.filter(i => prod(i.id)).map(async i => { const st = await store(i.slug); return {...i, p:prod(i.id), unit:priceFor(prod(i.id), st)}; }));
 const needLogin = () => !sb ? '<div class="box"><h3>🔑 Connect Supabase to use this page</h3><p>Add your project URL and anon key at the top of script.js, and run schema.sql in Supabase.</p></div>' : authForms();
 const authForms = () => `<div class="two"><form id="login" class="box"><h3>👋 Log in</h3>${field('email','Email','','required type="email"')}${field('password','Password','','required type="password"')}<button>Log in</button><button type="button" class="alt" data-a="forgot">Forgot password?</button></form>
@@ -173,6 +173,16 @@ const pages = {
     ${S.user ? `<form id="review" class="box" data-id="${p.id}"><h3>Rate this product (after delivery)</h3><select name="rating"><option value="5">★★★★★</option><option value="4">★★★★</option><option value="3">★★★</option><option value="2">★★</option><option value="1">★</option></select><textarea name="body" required maxlength="1000" placeholder="Your review"></textarea><button>Submit review</button></form>` : ''}
     ${section('Related products', S.products.filter(x => x.active && x.category_id === p.category_id && x.id !== id).slice(0, 4))}`;
   },
+  async done (id) {
+    if (!S.user) return needLogin();
+    const o = await q(sb.from('orders').select('*').eq('id', id).eq('user_id', S.user.id).maybeSingle());
+    if (!o) return '<h2>Order not found</h2>';
+    return `<section class="hero"><div class="copy"><h1>🎉 Order confirmed!</h1><p>Thank you, ${esc(S.profile.name)}. Your order ID is</p>
+      <p style="font-size:clamp(22px,6vw,38px);font-weight:800;background:#ffffff33;display:inline-block;border-radius:16px;padding:6px 18px">${esc(o.order_no || '#' + o.id)}</p>
+      <p>${o.pay_method === 'installment' ? (o.installments_paid ? 'First payment received: ' + inr(o.installment_upfront) + '. Then ' + inr(o.installment_amount) + ' after 30 days and ' + inr(o.installment_amount) + ' after 60 days, automatically. 0% interest, ₹0 late fee.' : 'Complete the first payment of ' + inr(o.installment_upfront) + ' to confirm your order.') : o.pay_method === 'cod' ? 'Pay ' + inr(o.total) + ' in cash when it arrives.' : o.pay_status === 'paid' ? 'Payment received: ' + inr(o.total) : 'Total to pay: ' + inr(o.total)}${o.courier_name ? ' Courier: ' + esc(o.courier_name) + (o.etd ? ', expected by ' + esc(o.etd) : '') + '.' : ''}</p>
+      <a class="btn sun" href="#/orders">Track my orders</a> <a class="btn alt" href="#/shop">Continue shopping</a>
+      ${o.pay_method === 'online' && o.pay_status === 'unpaid' ? `<button class="teal" data-a="pay" data-id="${o.id}">Pay now</button>` : ''}${o.pay_method === 'installment' && !o.installments_paid ? `<button class="teal" data-a="payinst" data-id="${o.id}">Pay ${inr(o.installment_upfront)} now</button>` : ''}</div></section>`;
+  },
   async wishlist () { return '<h2>💖 Wishlist</h2>' + grid(S.wish.map(prod).filter(Boolean)); },
   async cart () {
     const lines = await cartLines();
@@ -187,23 +197,26 @@ const pages = {
     const lines = await cartLines(); if (!lines.length) return pages.cart();
     const total = lines.reduce((s, i) => s + i.unit * i.qty, 0), a = S.profile.address || {};
     const noCod = lines.some(i => i.p.cod_allowed === false);
-    const noPay = noCod && !S.settings.online_enabled && !S.settings.pay_link;
-    return `<h2>Checkout</h2><div class="box"><b>Items: ${inr(total)}</b> + delivery ${inr(delivery(total))} (coupon discount is applied when the order is placed)</div>
+    const noPay = noCod && !S.settings.online_enabled && !S.settings.pay_link && !S.settings.installments_enabled;
+    return `<h2>Checkout</h2><div id="shipinfo" class="box">${S.settings.shiprocket_enabled ? 'Enter your 6-digit pincode to see the delivery charge.' : summary(total, delivery(total))}</div>
     <form id="order" class="box"><h3>📍 Delivery address</h3>${field('name','Full name', a.name || S.profile.name)}${field('phone','Mobile', a.phone || S.profile.phone, PHONE)}${field('line','House, street, area', a.line)}
-      ${field('city','City / town', a.city)}${field('state','State', a.state || 'Kerala')}${field('pin','PIN code', a.pin, 'required pattern="[1-9][0-9]{5}" inputmode="numeric" maxlength="6"')}
+      ${field('pin','Delivery pincode (6 digits)', a.pin, 'required pattern="[1-9][0-9]{5}" inputmode="numeric" maxlength="6"')}${field('city','City / town (filled from pincode)', a.city)}${field('state','State', a.state || 'Kerala')}
       ${lines[0].slug ? '' : field('coupon','Coupon code (optional)','','')}
-      <label>Payment method<br><select name="pay">${noCod ? '' : '<option value="cod">💵 Cash on Delivery</option>'}${S.settings.online_enabled ? '<option value="online">💳 Razorpay (UPI, card, net banking)</option>' : ''}${S.settings.pay_link ? '<option value="link">🔗 Razorpay payment link</option>' : ''}</select></label>${noCod ? '<p class="pill" style="background:#fff0d6;color:#8a4b00">Cash on Delivery is not available for an item in your cart. Pay online.</p>' : ''}${noPay ? '<p><b>Online payment is not set up yet. Please contact us.</b></p>' : ''}<button class="teal" ${noPay ? 'disabled' : ''}>Place order</button></form>`;
+      ${S.settings.installments_enabled ? `<fieldset class="plans"><legend>Payment plan</legend>
+        <label><input type="radio" name="plan" value="full" checked> Pay Full Amount</label>
+        <label><input type="radio" name="plan" value="installment"> 3-Part Installment (60% Now, 0% Interest)</label></fieldset><div id="instbox"></div>` : ''}
+      <label id="paylabel">Payment method<br><select name="pay">${noCod ? '' : '<option value="cod">💵 Cash on Delivery (COD)</option>'}${S.settings.online_enabled ? '<option value="online">💳 Online Payment (Prepaid): UPI, card, net banking</option>' : ''}${S.settings.pay_link ? '<option value="link">🔗 Prepaid via Razorpay payment link</option>' : ''}</select></label>${noCod ? '<p class="pill" style="background:#fff0d6;color:#8a4b00">Cash on Delivery is not available for an item in your cart. Pay online.</p>' : ''}${noPay ? '<p><b>Online payment is not set up yet. Please contact us.</b></p>' : ''}<button class="teal" data-block="${noPay ? 1 : ''}" ${noPay || S.settings.shiprocket_enabled ? 'disabled' : ''}>Place order</button></form>`;
   },
   async orders () {
     if (!S.user) return needLogin();
     const orders = await q(sb.from('orders').select('*, order_items(*)').eq('user_id', S.user.id).order('id', {ascending:false}));
-    return '<h2>📦 My orders</h2>' + (orders.map(o => `<div class="box"><b>Order #${o.id}</b> · ${date(o.created_at)} · <span class="price">${inr(o.total)}</span>
-      <p><span class="pill">${o.status}</span> ${o.pay_method === 'cod' ? 'Cash on Delivery' : 'Online: ' + o.pay_status}</p>
+    return '<h2>📦 My orders</h2>' + (orders.map(o => `<div class="box"><b>Order ${esc(o.order_no || '#' + o.id)}</b> · ${date(o.created_at)} · <span class="price">${inr(o.total)}</span>
+      <p><span class="pill">${o.status}</span> ${payLabel(o)}</p>${o.pay_method === 'installment' ? instSchedule(o) : ''}${o.courier_name ? `<p>🚚 ${esc(o.courier_name)}${o.etd ? ' · expected by ' + esc(o.etd) : ''}</p>` : ''}
       ${o.pay_method === 'link' && o.pay_status === 'unpaid' && o.status === 'Order Placed' && S.settings.pay_link ? `<p>Pay exactly <b>${inr(o.total)}</b> and write <b>Order ${o.id}</b> in the payment note. We confirm after checking the payment.</p><a class="btn teal" href="${esc(S.settings.pay_link)}" target="_blank" rel="noopener">Pay with Razorpay</a>` : ''}
       <div class="track">${(STATUSES.indexOf(o.status) < 6 ? STATUSES.slice(0, 6) : [o.status]).map(s => `<span class="${STATUSES.indexOf(s) <= STATUSES.indexOf(o.status) ? 'done' : ''}">${s}</span>`).join('')}</div>
       <ul style="padding-left:18px">${o.order_items.map(i => `<li>${esc(i.name)} × ${i.qty} — ${inr(i.price)} ${o.status === 'Delivered' && i.product_id ? `<a class="btn alt" href="#/product/${i.product_id}">Review</a>` : ''}</li>`).join('')}</ul>
       ${o.pay_method === 'online' && o.pay_status === 'unpaid' && o.status === 'Order Placed' ? `<button class="teal" data-a="pay" data-id="${o.id}">Pay now</button>` : ''}
-      ${NEXT[o.status].includes('Cancelled') ? `<button class="alt" data-a="cancel" data-id="${o.id}">Cancel order</button>` : ''}</div>`).join('') || '<p class="box">No orders yet.</p>');
+      ${o.pay_method === 'installment' && !o.installments_paid && o.status === 'Order Placed' ? `<button class="teal" data-a="payinst" data-id="${o.id}">Pay ${inr(o.installment_upfront)} now</button>` : ''}${NEXT[o.status].includes('Cancelled') && !(o.pay_method === 'installment' && o.installments_paid > 0) ? `<button class="alt" data-a="cancel" data-id="${o.id}">Cancel order</button>` : ''}</div>`).join('') || '<p class="box">No orders yet.</p>');
   },
   async account () {
     if (!S.user) return needLogin();
@@ -260,7 +273,8 @@ const pages = {
     if (tab === 'categories') body = `<form id="addcat" class="box row"><input name="icon" placeholder="Icon (emoji)" maxlength="4"><input name="name" placeholder="New category" required><button>Add</button></form>` + table(['Category',''], S.cats.map(c => `<tr><td>${esc(c.icon)} ${esc(c.name)}</td><td><button class="alt" data-a="editcat" data-id="${c.id}">Edit</button><button class="alt" data-a="delcat" data-id="${c.id}">Remove</button></td></tr>`));
     if (tab === 'orders') {
       const [orders, users] = await Promise.all([allOrders(), people()]);
-      body = table(['Order','Items','Deliver to','Reseller','Status'], orders.map(o => { const a = o.address; return `<tr><td>#${o.id}<br>${date(o.created_at)}<br><b>${inr(o.total)}</b></td>
+      body = table(['Order','Items','Deliver to','Reseller','Status'], orders.map(o => { const a = o.address; return `<tr><td>${esc(o.order_no || '#' + o.id)}<br>${date(o.created_at)}<br><b>${inr(o.total)}</b><br>${o.payment_method || ''}${o.pay_method === 'installment' ? `<br><small>💳 ${o.installments_paid}/3 paid · ${esc(o.payment_status || '')}${o.installment_stopped ? ' · stopped' : ''}</small>${o.installments_paid >= 1 && o.installments_paid < 3 && !o.installment_stopped ? `<br><button class="alt" data-a="stopinst" data-id="${o.id}">⛔ Stop future payments</button>` : ''}` : ''}
+        ${o.shiprocket_order_id && o.shiprocket_order_id !== 'pending' ? `<br><small>🚚 ${esc(o.courier_name || '')} · Shiprocket ${esc(o.shiprocket_order_id)}</small>` : S.settings.shiprocket_enabled && !['Cancelled','Returned','Refunded'].includes(o.status) && (o.pay_method === 'cod' || o.pay_status === 'paid' || (o.pay_method === 'installment' && o.installments_paid >= 1)) ? `<br><button class="teal" data-a="ship" data-id="${o.id}">🚚 Send to Shiprocket</button>` : ''}</td>
         <td>${o.order_items.map(i => `${esc(i.name)} × ${i.qty}`).join('<br>')}</td><td>${esc(a.name)}<br>${esc(a.phone)}<br>${esc(a.line)}, ${esc(a.city)}, ${esc(a.state)} ${esc(a.pin)}</td>
         <td>${esc(users.find(u => u.id === o.reseller_id)?.store_name || 'Direct')}<br>${inr(o.profit)}</td>
         <td><select class="status" data-id="${o.id}"><option>${o.status}</option>${NEXT[o.status].map(s => `<option>${s}</option>`).join('')}</select>${o.status === 'Delivered' && !o.closed ? `<br><button class="alt" data-a="close" data-id="${o.id}">End return window</button>` : ''}</td></tr>`; }));
@@ -291,6 +305,8 @@ const pages = {
         <label><input type="checkbox" name="remove"> Remove current image</label><button>Save</button></form>`; }
     if (tab === 'settings') body = `<form id="shopset" class="box"><h3>⚙️ Shop settings</h3>
       ${field('whatsapp','WhatsApp support number (10 digits)', String(S.settings.whatsapp || '').replace(/^91(?=\d{10}$)/, ''), 'pattern="[6-9][0-9]{9}" inputmode="numeric" maxlength="10"')}
+      <label><input type="checkbox" name="installments_enabled" ${S.settings.installments_enabled ? 'checked' : ''}> Offer 3-Part Installment at checkout (60% now, 20% after 30 days, 20% after 60 days; Kerala pincodes, ₹1,000 to ₹75,000). Needs the two installment Edge Functions and the Razorpay webhook.</label>
+      <label><input type="checkbox" name="shiprocket_enabled" ${S.settings.shiprocket_enabled ? 'checked' : ''}> Use Shiprocket live delivery charge and COD check (deploy both Edge Functions first). When off, the flat charge below is used.</label>
       ${field('ship_fee','Delivery charge ₹ (0 = always free)', shipFee(), 'required type="number" min="0"')}
       ${field('free_above','Free delivery for orders from ₹ (0 = no free offer)', freeAbove(), 'required type="number" min="0"')}
       ${field('return_days','Return window (days)', S.settings.return_days, 'required type="number" min="0"')}<button>Save settings</button></form>`;
@@ -304,6 +320,7 @@ const pages = {
     return `<h2>${prod(id) ? 'Edit' : 'Add'} product</h2><form id="product" class="box" data-id="${esc(id)}">${field('name','Name', p.name)}${field('brand','Brand', p.brand)}
       <label>Category<br><select name="category_id">${S.cats.map(c => `<option value="${c.id}" ${c.id === p.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
       ${field('mrp','Regular price', p.mrp, num)}${field('price','Offer price (reseller base price)', p.price, num)}${field('max_price','Maximum reseller price', p.max_price, num)}${field('stock','Stock', p.stock, 'required type="number" min="0"')}
+      ${field('weight','Weight in kg, with packing', p.weight ?? 0.5, 'required type="number" min="0.01" max="100" step="0.01"')}${field('length','Length (cm)', p.length ?? 10, 'required type="number" min="1" max="300"')}${field('breadth','Breadth (cm)', p.breadth ?? 10, 'required type="number" min="1" max="300"')}${field('height','Height (cm)', p.height ?? 5, 'required type="number" min="1" max="300"')}
       <label>Description<br><textarea name="description" rows="3">${esc(p.description)}</textarea></label>${field('specs','Specifications (separate with ;)', p.specs, '')}
       ${field('sizes','Sizes (comma separated)', p.sizes, '')}${field('colors','Colours (comma separated)', p.colors, '')}${field('tags','Home sections: trending,best,new,today,flash,deal', p.tags, '')}
       ${[0, 1, 2].map(i => `<label>📷 Photo ${i + 1}${i ? ' (optional)' : ' (main)'}<br>${p.images?.[i] ? `<img src="${esc(p.images[i])}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:12px"> <input type="checkbox" name="remove${i}"> Remove<br>` : ''}<input name="photo${i}" type="file" accept="image/*"></label>`).join('')}
@@ -334,6 +351,7 @@ async function render() {
   $('#app').innerHTML = html;
   $('#app').querySelectorAll('[data-a="share"],[data-a="soc"]').forEach(el => photo(prod(el.dataset.id)));
   chrome(); tick();
+  if ($('#order')) refreshShipping();
 }
 function chrome() {
   document.querySelectorAll('.count').forEach(e => e.textContent = S.cart.reduce((s, i) => s + i.qty, 0));
@@ -412,11 +430,106 @@ async function payment(action, body) {
   if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
   return data;
 }
+const summary = (sub, charge, extra = '') => `<div class="sum"><div><span>Product subtotal</span><b>${inr(sub)}</b></div><div><span>Delivery charge</span><b>${charge === 0 ? 'FREE' : inr(charge)}</b></div><div class="grand"><span>Grand total</span><b>${inr(sub + charge)}</b></div>${extra}<small>Coupon discount, if any, is applied when you place the order.</small></div>`;
+const cartWeight = lines => Math.max(0.5, Math.round(lines.reduce((w, i) => w + Number(i.p.weight || 0.5) * i.qty, 0) * 1000) / 1000);
+async function fn(name, body) {
+  const {data, error} = await sb.functions.invoke(name, {body});
+  if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
+  return data;
+}
+async function lookupPin(pin) {
+  try {
+    const j = await (await fetch('https://api.postalpincode.in/pincode/' + pin, {signal:AbortSignal.timeout(6000)})).json();
+    const po = j?.[0]?.PostOffice?.[0];
+    return j?.[0]?.Status === 'Success' && po ? {city:po.District, state:po.State} : null;
+  } catch { return null; }  // typing city and state by hand still works
+}
+let shipToken = 0, pinTimer;
+async function refreshShipping() {
+  const f = $('#order'), box = $('#shipinfo'); if (!f || !box) return;
+  const btn = f.querySelector('button.teal'), mine = ++shipToken;
+  const lines = await cartLines(), sub = lines.reduce((s, i) => s + i.unit * i.qty, 0);
+  S.quote = null;
+  if (!S.settings.shiprocket_enabled) { box.innerHTML = summary(sub, delivery(sub)); btn.disabled = !!btn.dataset.block || !showInstallment(f, sub + delivery(sub)); return; }
+  const block = msg => { box.innerHTML = msg; btn.disabled = true; const ib = $('#instbox'); if (ib) ib.innerHTML = ''; };
+  const pin = f.elements.pin.value.trim(), pay = effPay(f);
+  if (!/^[1-9][0-9]{5}$/.test(pin)) return block('Enter your 6-digit pincode to see the delivery charge.');
+  if (!pay) return block('No payment method is available for this cart.');
+  block('⏳ Checking delivery to ' + esc(pin) + '…');
+  try {
+    const r = await fn('calculate-shipping', {delivery_postcode:pin, weight:cartWeight(lines), cod:pay === 'cod', declared_value:sub});
+    if (mine !== shipToken) return;  // pincode or payment method changed meanwhile
+    if (!r.serviceable) return block('❌ ' + esc(r.message));
+    S.quote = {id:r.quote_id, pin, pay};
+    box.innerHTML = summary(sub, r.delivery_charge, `<p>✅ Delivery available via <b>${esc(r.courier_name)}</b>${r.etd ? ', expected by <b>' + esc(r.etd) + '</b>' : ''}</p>`);
+    btn.disabled = !!btn.dataset.block || !showInstallment(f, sub + r.delivery_charge);
+  } catch (e) { if (mine === shipToken) block('⚠️ ' + esc(e.message)); }
+}
+function onPin(el) {
+  clearTimeout(pinTimer);
+  refreshShipping();
+  const pin = el.value.trim(); if (!/^[1-9][0-9]{5}$/.test(pin)) return;
+  pinTimer = setTimeout(async () => {
+    const place = await lookupPin(pin), f = $('#order');
+    if (place && f && f.elements.pin.value.trim() === pin) { f.elements.city.value = place.city; f.elements.state.value = place.state; }
+  }, 200);
+}
+async function pushShipment(id) {  // best effort: the order is already saved, admin can resend
+  if (!S.settings.shiprocket_enabled) return;
+  try { await fn('create-shiprocket-order', {order_id:+id}); }
+  catch (e) { toast('Order saved. Shipment will be created shortly (' + e.message + ')'); }
+}
+const effPay = f => f.elements.plan?.value === 'installment' ? 'installment' : f.elements.pay.value;
+const splitInstallment = total => { const part = Math.floor(total * 20 / 100); return {part, today:total - 2 * part}; };  // same rule as the database
+function instStatus(total, pin) {
+  if (total < 1000) return `Installments are for orders from ${inr(1000)}. Add ${inr(1000 - total)} more to use it.`;
+  if (total > 75000) return `Installments are for orders up to ${inr(75000)}.`;
+  if (!/^(67|68|69)\d{4}$/.test(pin)) return '3-Part Installment is available only for Kerala pincodes (starting 67, 68 or 69).';
+  return '';
+}
+function showInstallment(f, total) {  // true when the chosen plan can be placed
+  const box = $('#instbox'); if (!box) return true;
+  if (f.elements.plan.value !== 'installment') { box.innerHTML = '<small>Or split it into 3 payments: 60% today, 20% after 30 days, 20% after 60 days. 0% interest, no fees, ₹0 late fee.</small>'; return true; }
+  const why = instStatus(total, f.elements.pin.value.trim());
+  if (why) { box.innerHTML = `<p class="pill" style="background:#fff0d6;color:#8a4b00">${esc(why)}</p>`; return false; }
+  const {part, today} = splitInstallment(total);
+  box.innerHTML = `<div class="sum inst"><b>3-Part Installment</b>
+    <div><span>Pay Today (60%)</span><b>${inr(today)}</b></div><div><span>After 30 Days (20%)</span><b>${inr(part)}</b></div><div><span>After 60 Days (20%)</span><b>${inr(part)}</b></div>
+    <small>0% interest · no extra fees · ₹0 late fee. The two later payments are taken automatically by UPI AutoPay. Amounts are final after any coupon.</small>
+    <label><input type="checkbox" name="consent"> I agree to pay ${inr(part)} after 30 days and ${inr(part)} after 60 days by auto-debit.</label></div>`;
+  return true;
+}
+const payLabel = o => o.pay_method === 'cod' ? 'Cash on Delivery' : o.pay_method === 'installment' ? `3-part installment: ${o.installments_paid || 0}/3 paid` : 'Online: ' + o.pay_status;
+function instSchedule(o) {
+  const second = o.installment_start_at ? new Date(o.installment_start_at) : null, third = second && new Date(new Date(second).setMonth(second.getMonth() + 1));
+  const line = (n, label, amount, when) => `<li>${(o.installments_paid || 0) >= n ? '✅' : '⏳'} ${label}: <b>${inr(amount)}</b>${when ? ' · ' + date(when) : ''}</li>`;
+  return `<ul style="padding-left:18px">${line(1, 'Today (60%)', o.installment_upfront)}${line(2, 'After 30 days (20%)', o.installment_amount, second)}${line(3, 'After 60 days (20%)', o.installment_amount, third)}</ul>`;
+}
+async function ensureRazorpay() {
+  if (window.Razorpay) return;
+  await new Promise((ok, fail) => { const el = document.createElement('script'); el.src = 'https://checkout.razorpay.com/v1/checkout.js'; el.onload = ok; el.onerror = fail; document.body.append(el); });
+}
+async function waitFirstInstallment(id) {  // the webhook confirms the payment a few seconds after the popup closes
+  for (let i = 0; i < 8; i++) {
+    const {data} = await sb.from('orders').select('installments_paid').eq('id', id).maybeSingle();
+    if (data?.installments_paid >= 1) return true;
+    await new Promise(done => setTimeout(done, 2500));
+  }
+  toast('Payment is being confirmed. Check My orders in a minute.');
+  return false;
+}
+async function payInstallment(orderId) {
+  const d = await fn('create-installment-subscription', {order_id:+orderId});
+  await ensureRazorpay();
+  new window.Razorpay({key:d.key, subscription_id:d.subscription_id, name:'BazaarNova', description:d.description, theme:{color:'#7b2ff7'},
+    prefill:{contact:S.profile.phone || '', email:S.profile.email},
+    handler: async () => { toast('Payment received. Confirming…'); if (await waitFirstInstallment(orderId)) await pushShipment(orderId); await render(); }}).open();
+}
 async function payOnline(orderId) {
   const d = await payment('create', {orderId});
   if (!window.Razorpay) await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = 'https://checkout.razorpay.com/v1/checkout.js'; s.onload = ok; s.onerror = fail; document.body.append(s); });
   new window.Razorpay({key:d.key, order_id:d.rzpOrderId, amount:d.amount, currency:'INR', name:'BazaarNova', prefill:{contact:S.profile.phone, email:S.profile.email},
-    handler: async r => { try { await payment('verify', {orderId, paymentId:r.razorpay_payment_id, signature:r.razorpay_signature}); toast('Payment received ✅'); } catch (e) { toast(e.message); } render(); }}).open();
+    handler: async r => { try { await payment('verify', {orderId, paymentId:r.razorpay_payment_id, signature:r.razorpay_signature}); toast('Payment received ✅'); await pushShipment(orderId); } catch (e) { toast(e.message); } render(); }}).open();
 }
 async function downloadCsv() {
   const rows = await q(sb.from('orders').select('*').order('id').limit(1000));
@@ -446,7 +559,10 @@ const actions = {
   close: async d => { if (confirm('The profit becomes withdrawable and returns are closed. Continue?')) await q(sb.rpc('close_return', {p_id:+d.id})); },
   block: async d => { await q(sb.rpc('set_blocked', {p_id:d.id, p_blocked:d.n === 'true'})); S.stores = {}; },
   wd: async d => { if (confirm(d.n + ' this withdrawal?')) await q(sb.from('withdrawals').update({status:d.n}).eq('id', d.id).eq('status', 'Pending')); },
-  paid: async d => { if (confirm('Did you see this exact amount in your Razorpay dashboard?')) await q(sb.rpc('mark_paid', {p_id:+d.id})); },
+  payinst: d => payInstallment(+d.id),
+  stopinst: async d => { if (!confirm('Stop the remaining auto-debits for this order? Do this before cancelling or returning it.')) return; await fn('create-installment-subscription', {action:'cancel', order_id:+d.id}); toast('Future payments stopped ✅'); },
+  ship: async d => { await fn('create-shiprocket-order', {order_id:+d.id}); toast('Sent to Shiprocket ✅'); },
+  paid: async d => { if (confirm('Did you see this exact amount in your Razorpay dashboard?')) { await q(sb.rpc('mark_paid', {p_id:+d.id})); await pushShipment(d.id); } },
   delc: async d => { await q(sb.from('coupons').delete().eq('code', d.id)); }
 };
 
@@ -470,6 +586,8 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', async e => {
   const el = e.target;
   try {
+    if (el.name === 'plan' && el.closest('#order')) { $('#paylabel').hidden = el.value === 'installment'; return refreshShipping(); }
+    if (el.name === 'pay' && el.closest('#order')) return refreshShipping();
     if (el.id === 'lang') { S.lang = el.value; local('bn_lang', S.lang); return render(); }
     if (el.classList.contains('status')) { await q(sb.rpc('change_status', {p_id:+el.dataset.id, p_status:el.value})); await loadBase(); }
     else if (el.classList.contains('stock')) await q(sb.from('products').update({stock:+el.value}).eq('id', el.dataset.id));
@@ -484,6 +602,7 @@ document.addEventListener('change', async e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.name === 'pin' && e.target.closest('#order')) return onPin(e.target);
   const f = e.target.closest('#filter'); if (!f) return;
   const v = f.elements;
   $('#results').innerHTML = grid(search(v.q.value, v.cat.value, v.min.value, v.max.value, v.brand.value, v.sort.value));
@@ -501,18 +620,23 @@ const forms = {
   withdraw: async d => { await q(sb.rpc('request_withdrawal', {p_amount:+d.amount, p_upi:d.upi.trim()})); toast('Withdrawal requested'); },
   review: async (d, f) => { await q(sb.from('reviews').upsert({product_id:f.dataset.id, user_id:S.user.id, rating:+d.rating, body:d.body.trim()}, {onConflict:'product_id,user_id'})); toast('Thank you for the review ⭐'); },
   order: async d => {
-    const {pay, coupon = '', ...address} = d;
+    const {pay:payField, plan, consent, coupon = '', ...address} = d;
+    const pay = plan === 'installment' ? 'installment' : payField;
+    if (pay === 'installment' && !consent) throw new Error('Please tick the box to agree to the two auto-debits');
     const items = S.cart.filter(i => prod(i.id)).map(({id, qty, size, color}) => ({id, qty, size, color}));
-    const orderId = await q(sb.rpc('place_order', {p_items:items, p_address:address, p_pay:pay, p_coupon:coupon, p_slug:S.cart[0]?.slug || ''}));
-    S.cart = []; saveCart(); await loadUser(); await loadBase();
-    location.hash = '#/orders'; toast(`Order #${orderId} placed 🎉`);
+    const useQuote = S.settings.shiprocket_enabled;
+    if (useQuote && (!S.quote || S.quote.pin !== address.pin || S.quote.pay !== pay)) throw new Error('Please wait for the delivery charge to load');
+    const orderId = await q(sb.rpc('place_order', {p_items:items, p_address:address, p_pay:pay, p_coupon:coupon, p_slug:S.cart[0]?.slug || '', p_quote:useQuote ? S.quote.id : null}));
+    S.quote = null; S.cart = []; saveCart(); await loadUser(); await loadBase();
+    location.hash = '#/done/' + orderId;
+    if (pay === 'cod') await pushShipment(orderId);   // prepaid orders are sent once payment is confirmed
     if (pay === 'online') await payOnline(orderId);
-    if (pay === 'link') toast(`Order #${orderId} placed. Tap Pay with Razorpay to pay.`);
+    if (pay === 'installment') await payInstallment(orderId);
   },
   addcat: async d => { await q(sb.from('categories').insert({name:d.name.trim(), icon:d.icon || '🛍️', sort:S.cats.length + 1})); await loadBase(); },
   addcoupon: async d => { await q(sb.from('coupons').upsert({code:d.code.trim().toUpperCase(), pct:+d.pct})); },
   rzpkeys: async d => { await q(sb.rpc('set_razorpay_keys', {p_key_id:d.key_id.trim(), p_key_secret:d.key_secret.trim()})); toast('Keys saved ✅'); },
-  shopset: async d => { await q(sb.from('settings').update({whatsapp:d.whatsapp ? '91' + d.whatsapp : '', ship_fee:+d.ship_fee, free_above:+d.free_above, return_days:+d.return_days}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
+  shopset: async d => { await q(sb.from('settings').update({shiprocket_enabled:!!d.shiprocket_enabled, installments_enabled:!!d.installments_enabled, whatsapp:d.whatsapp ? '91' + d.whatsapp : '', ship_fee:+d.ship_fee, free_above:+d.free_above, return_days:+d.return_days}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   payset: async d => { await q(sb.from('settings').update({online_enabled:!!d.online, pay_link:d.pay_link.trim()}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   banner: async (d, f) => { const file = f.elements.file.files[0];
     const row = {banner_title:d.banner_title, banner_text:d.banner_text};
@@ -520,7 +644,7 @@ const forms = {
     if (file) row.banner_image = await upload(file, 'banners');
     await q(sb.from('settings').update(row).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   product: async (d, f) => {
-    const row = {name:d.name, brand:d.brand, category_id:+d.category_id, mrp:+d.mrp, price:+d.price, max_price:+d.max_price, stock:+d.stock, description:d.description, specs:d.specs, sizes:d.sizes, colors:d.colors, tags:d.tags, active:!!d.active, cod_allowed:!!d.cod_allowed};
+    const row = {name:d.name, brand:d.brand, category_id:+d.category_id, mrp:+d.mrp, price:+d.price, max_price:+d.max_price, stock:+d.stock, description:d.description, specs:d.specs, sizes:d.sizes, colors:d.colors, tags:d.tags, active:!!d.active, cod_allowed:!!d.cod_allowed, weight:+d.weight, length:+d.length, breadth:+d.breadth, height:+d.height};
     if (row.mrp < row.price || row.max_price < row.price) throw new Error('Regular and maximum price cannot be below the offer price');
     row.video_url = d.video_url.trim();
     if (row.video_url && !video(row.video_url)) throw new Error('Paste a YouTube or Facebook video link');
