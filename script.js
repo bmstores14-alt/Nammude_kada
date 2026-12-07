@@ -433,7 +433,8 @@ async function payment(action, body) {
 const summary = (sub, charge, extra = '') => `<div class="sum"><div><span>Product subtotal</span><b>${inr(sub)}</b></div><div><span>Delivery charge</span><b>${charge === 0 ? 'FREE' : inr(charge)}</b></div><div class="grand"><span>Grand total</span><b>${inr(sub + charge)}</b></div>${extra}<small>Coupon discount, if any, is applied when you place the order.</small></div>`;
 const cartWeight = lines => Math.max(0.5, Math.round(lines.reduce((w, i) => w + Number(i.p.weight || 0.5) * i.qty, 0) * 1000) / 1000);
 async function fn(name, body) {
-  const {data, error} = await sb.functions.invoke(name, {body});
+  const slow = new Promise((_, no) => setTimeout(() => no(new Error(`Function "${name}" did not answer in 25 seconds. Open its Logs tab in Supabase to see why (usually Shiprocket login or secrets).`)), 25000));
+  const {data, error} = await Promise.race([sb.functions.invoke(name, {body}), slow]);
   if (!error) return data;
   const res = error.context;
   let msg = '';
