@@ -434,8 +434,19 @@ const summary = (sub, charge, extra = '') => `<div class="sum"><div><span>Produc
 const cartWeight = lines => Math.max(0.5, Math.round(lines.reduce((w, i) => w + Number(i.p.weight || 0.5) * i.qty, 0) * 1000) / 1000);
 async function fn(name, body) {
   const {data, error} = await sb.functions.invoke(name, {body});
-  if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
-  return data;
+  if (!error) return data;
+  const res = error.context;
+  let msg = '';
+  if (res && typeof res.text === 'function') {  // the function answered with an error status
+    const raw = await res.text().catch(() => '');
+    try { const j = JSON.parse(raw); msg = j.error || j.message || j.msg || ''; } catch { msg = raw.slice(0, 160); }
+    if (res.status === 404) msg = `Function "${name}" was not found. Deploy it in Supabase with exactly this name.`;
+    else if (res.status === 401 && /jwt/i.test(msg)) msg += `. In Supabase, open function "${name}" > Settings and turn OFF "Verify JWT with legacy secret".`;
+    msg = msg ? `${msg} (code ${res.status})` : `Function "${name}" returned code ${res.status}`;
+  } else {  // the browser could not reach the function at all
+    msg = `Cannot reach function "${name}". It is not deployed, or its name is different.`;
+  }
+  throw new Error(msg);
 }
 async function lookupPin(pin) {
   try {
