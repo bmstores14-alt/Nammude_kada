@@ -305,7 +305,7 @@ const pages = {
         <label><input type="checkbox" name="remove"> Remove current image</label><button>Save</button></form>`; }
     if (tab === 'settings') body = `<form id="shopset" class="box"><h3>⚙️ Shop settings</h3>
       ${field('whatsapp','WhatsApp support number (10 digits)', String(S.settings.whatsapp || '').replace(/^91(?=\d{10}$)/, ''), 'pattern="[6-9][0-9]{9}" inputmode="numeric" maxlength="10"')}
-      <label><input type="checkbox" name="installments_enabled" ${S.settings.installments_enabled ? 'checked' : ''}> Offer 3-Part Installment at checkout (60% now, 20% after 30 days, 20% after 60 days; Kerala pincodes, ₹1,000 to ₹75,000). Needs the two installment Edge Functions and the Razorpay webhook.</label>
+      <label><input type="checkbox" name="installments_enabled" ${S.settings.installments_enabled ? 'checked' : ''}> Offer 3-Part Installment at checkout (60% now, 20% after 30 days, 20% after 60 days; Kerala pincodes, ₹100 to ₹75,000). Needs the two installment Edge Functions and the Razorpay webhook.</label>
       <label><input type="checkbox" name="shiprocket_enabled" ${S.settings.shiprocket_enabled ? 'checked' : ''}> Use Shiprocket live delivery charge and COD check (deploy both Edge Functions first). When off, the flat charge below is used.</label>
       ${field('ship_fee','Delivery charge ₹ (0 = always free)', shipFee(), 'required type="number" min="0"')}
       ${field('free_above','Free delivery for orders from ₹ (0 = no free offer)', freeAbove(), 'required type="number" min="0"')}
@@ -494,7 +494,7 @@ async function pushShipment(id) {  // best effort: the order is already saved, a
 const effPay = f => f.elements.plan?.value === 'installment' ? 'installment' : f.elements.pay.value;
 const splitInstallment = total => { const part = Math.floor(total * 20 / 100); return {part, today:total - 2 * part}; };  // same rule as the database
 function instStatus(total, pin) {
-  if (total < 1000) return `Installments are for orders from ${inr(1000)}. Add ${inr(1000 - total)} more to use it.`;
+  if (total < 100) return `Installments are for orders from ${inr(100)}. Add ${inr(100 - total)} more to use it.`;
   if (total > 75000) return `Installments are for orders up to ${inr(75000)}.`;
   if (!/^(67|68|69)\d{4}$/.test(pin)) return '3-Part Installment is available only for Kerala pincodes (starting 67, 68 or 69).';
   return '';
