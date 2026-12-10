@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://nammudekada.store/sitemap.xml
