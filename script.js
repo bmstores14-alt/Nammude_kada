@@ -46,6 +46,8 @@ async function loadBase() {
     q(sb.from('products').select('*').order('created_at', {ascending:false}).limit(1000)),
     q(sb.from('settings').select('*').single())]);
   Object.assign(S, {cats, products, settings});
+  const {data:bn} = await sb.from('banners').select('*').order('sort').order('id');  // empty until banners.sql is run
+  S.banners = bn || [];
   const {data:sold} = await sb.rpc('sold_counts');  // empty until update.sql is run
   S.sold = Object.fromEntries((sold || []).map(x => [x.product_id, x.sold]));
 }
@@ -97,7 +99,7 @@ function card(p, st) {
   return `<article class="card">${off > 0 ? `<span class="badge">${off}% OFF</span>` : ''}
     <button class="heart" data-a="wish" data-id="${p.id}" aria-label="Wishlist">${wished ? '♥' : '♡'}</button>
     <a class="frame" href="#/product/${p.id}${slug ? '/' + slug : ''}"><img class="pic" loading="lazy" src="${esc(picture(p))}" alt="${esc(p.name)}"></a>
-    <div class="body"><small>${esc(p.brand)}</small><h3>${esc(p.name)}</h3><div><span class="price">${inr(price)}</span>${off > 0 ? `<del>${inr(p.mrp)}</del>` : ''}</div>${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} bought</span>` : ''}
+    <div class="body"><small>${esc(p.brand)}</small><h3><a href="#/product/${p.id}${slug ? '/' + slug : ''}">${esc(p.name)}</a></h3><div><span class="price">${inr(price)}</span>${off > 0 ? `<del>${inr(p.mrp)}</del>` : ''}</div>${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} bought</span>` : ''}
     <button data-a="add" data-id="${p.id}" data-s="${esc(slug)}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'Sold out' : t('add')}</button><button class="alt" data-a="share" data-id="${p.id}" data-s="${esc(slug)}">📤 Share</button></div></article>`;
 }
 const grid = (a, st) => a.length ? `<div class="grid">${a.map(p => card(p, st)).join('')}</div>` : '<p class="box">Nothing here yet 🌈</p>';
@@ -122,7 +124,7 @@ const deliveryText = () => S.settings.free_delivery ? 'Free delivery across Indi
 const cartLines = async () => Promise.all(S.cart.filter(i => prod(i.id)).map(async i => { const st = await store(i.slug); return {...i, p:prod(i.id), unit:priceFor(prod(i.id), st)}; }));
 const needLogin = () => !sb ? '<div class="box"><h3>🔑 Connect Supabase to use this page</h3><p>Add your project URL and anon key at the top of script.js, and run schema.sql in Supabase.</p></div>' : authForms();
 const authForms = () => `<div class="two"><form id="login" class="box"><h3>👋 Log in</h3>${field('email','Email','','required type="email"')}${field('password','Password','','required type="password"')}<button>Log in</button><button type="button" class="alt" data-a="forgot">Forgot password?</button></form>
-  <form id="register" class="box"><h3>🎉 Create account</h3>${field('name','Full name')}${field('phone','Indian mobile number','',PHONE)}${field('email','Email','','required type="email"')}${field('password','Password (6+ characters)','','required type="password" minlength="6"')}<button class="teal">Register</button></form></div>`;
+  <form id="register" class="box"><h3>🎉 Create account</h3>${field('name','Full name')}${field('phone','Indian mobile number','',PHONE)}${field('email','Email','','required type="email"')}${field('password','Password (6+ characters)','','required type="password" minlength="6"')}<small>By creating an account you agree to our <a href="terms.html" target="_blank" rel="noopener">Terms &amp; Conditions</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</small><button class="teal">Register</button></form></div>`;
 
 /* ---------- pages (each returns HTML) ---------- */
 const pages = {
@@ -133,7 +135,8 @@ const pages = {
     const recommended = [...live].sort((a, b) => liked.has(b.category_id) - liked.has(a.category_id));
     const brands = [...new Set(live.map(p => p.brand).filter(Boolean))].slice(0, 12);
     const s = S.settings;
-    return `<section class="hero"><div class="copy"><h1>${esc(s.banner_title)}</h1><p>${esc(s.banner_text)}</p>
+    const slider = (S.banners || []).length ? `<div class="slider" id="slider">${S.banners.map(b => { const img = `<img src="${esc(b.image)}" alt="" loading="lazy">`; return b.link ? `<a class="slide" href="${esc(b.link)}">${img}</a>` : `<div class="slide">${img}</div>`; }).join('')}</div>` : '';
+    return `${slider}<section class="hero"><div class="copy"><h1>${esc(s.banner_title)}</h1><p>${esc(s.banner_text)}</p>
       <a class="btn sun" href="#/shop">${t('shopnow')} →</a> <a class="btn alt" href="#/reseller">${t('become')}</a></div>
       ${s.banner_image ? `<img class="banner-img" src="${esc(s.banner_image)}" alt="">` : '<span class="float a">🛍️</span><span class="float b">👟</span><span class="float c">🎧</span>'}</section>
     <div class="promos"><a class="promo g2" href="#/shop"><b>Delivery 🚚</b>${deliveryText()}</a><a class="promo g1" href="#/reseller"><b>Earn from home 💰</b>No stock needed</a><a class="promo g3" href="#/orders"><b>Track live 📦</b>Every order, every step</a></div>
@@ -310,7 +313,11 @@ const pages = {
     }
     if (tab === 'banner') { const s = S.settings;
       body = `<form id="banner" class="box">${field('banner_title','Headline', s.banner_title)}${field('banner_text','Text', s.banner_text)}<label>Banner image (optional)<br><input name="file" type="file" accept="image/*"></label>
-        <label><input type="checkbox" name="remove"> Remove current image</label><button>Save</button></form>`; }
+        <label><input type="checkbox" name="remove"> Remove current image</label><button>Save</button></form>
+        <h3>🖼️ Sliding banners (home page)</h3>
+        <form id="addslide" class="box"><label>Banner image (wide picture, about 1200 × 450)<br><input name="file" type="file" accept="image/*" required></label>
+        <label>Link when tapped (optional, e.g. #/shop or #/product/…)<br><input name="link" placeholder="#/shop"></label><button>Add banner</button></form>`
+        + (S.banners || []).map(b => `<div class="box row"><img src="${esc(b.image)}" alt="" style="width:160px;border-radius:12px"><span>${esc(b.link) || 'no link'}</span><button class="alt" data-a="delslide" data-id="${b.id}">Delete</button></div>`).join('') + ((S.banners || []).length ? '' : '<p class="box">No sliding banners yet. If adding fails, run banners.sql in Supabase first.</p>'); }
     if (tab === 'settings') body = `<form id="shopset" class="box"><h3>⚙️ Shop settings</h3>
       ${field('whatsapp','WhatsApp support number (10 digits)', String(S.settings.whatsapp || '').replace(/^91(?=\d{10}$)/, ''), 'pattern="[6-9][0-9]{9}" inputmode="numeric" maxlength="10"')}
       <label><input type="checkbox" name="installments_enabled" ${S.settings.installments_enabled ? 'checked' : ''}> Offer 3-Part Installment at checkout (60% now, 20% after 30 days, 20% after 60 days; Kerala pincodes, ₹100 to ₹75,000). Needs the two installment Edge Functions and the Razorpay webhook.</label>
@@ -360,7 +367,7 @@ async function render() {
   if (mine !== renderId) return;  // user already moved on
   $('#app').innerHTML = html;
   $('#app').querySelectorAll('[data-a="share"],[data-a="soc"]').forEach(el => photo(prod(el.dataset.id)));
-  chrome(); tick();
+  chrome(); tick(); autoSlide();
   if ($('#order')) refreshShipping();
 }
 function chrome() {
@@ -371,6 +378,19 @@ function chrome() {
   const wa = S.settings.whatsapp;
   $('#wa').hidden = false;
   $('#wa').href = 'https://wa.me/' + (wa || '') + '?text=' + encodeURIComponent('Hi, I need help with my order');
+}
+let slideTimer;
+function autoSlide() {  // swipe works by itself (scroll-snap); this also moves the banners every 4 seconds
+  clearInterval(slideTimer);
+  const el = $('#slider'); if (!el || el.children.length < 2) return;
+  let pause = 0;
+  ['touchstart', 'pointerdown', 'wheel'].forEach(ev => el.addEventListener(ev, () => pause = Date.now() + 8000, {passive:true}));
+  slideTimer = setInterval(() => {
+    if (!document.body.contains(el)) return clearInterval(slideTimer);
+    if (Date.now() < pause) return;
+    const w = el.clientWidth, i = Math.round(el.scrollLeft / w);
+    el.scrollTo({left:(i + 1 >= el.children.length ? 0 : i + 1) * w, behavior:'smooth'});
+  }, 4000);
 }
 function tick() {
   const el = $('#timer'); if (!el) return;
@@ -518,7 +538,7 @@ function showInstallment(f, total) {  // true when the chosen plan can be placed
   box.innerHTML = `<div class="sum inst"><b>3-Part Installment</b>
     <div><span>Pay Today (60%)</span><b>${inr(today)}</b></div><div><span>After 30 Days (20%)</span><b>${inr(part)}</b></div><div><span>After 60 Days (20%)</span><b>${inr(part)}</b></div>
     <small>0% interest · no extra fees · ₹0 late fee. The two later payments are taken automatically by UPI AutoPay. Amounts are final after any coupon.</small>
-    <p class="pill" style="background:#ffe9e9;color:#a40000;display:block;border-radius:14px">⚠️ <b>Important notice:</b> you must pay the remaining ${inr(part)} + ${inr(part)} on the due dates. If you cancel the auto-debit or leave any instalment unpaid, you will not be able to buy anything from this website until the dues are cleared, and we may take action under law to recover the amount.</p>
+    <p class="pill" style="background:#ffe9e9;color:#a40000;display:block;border-radius:14px">⚠️ <b>Important notice:</b> you must pay the remaining ${inr(part)} + ${inr(part)} on the due dates. If you cancel the auto-debit or leave any instalment unpaid, you will not be able to buy anything from this website until the dues are cleared, and we may take action under law to recover the amount. <a href="terms.html#installments" target="_blank" rel="noopener">Read the full terms</a>.</p>
     <label><input type="checkbox" name="consent"> I have read the notice. I agree to pay ${inr(part)} after 30 days and ${inr(part)} after 60 days by auto-debit, and I will not cancel it before the full amount is paid.</label></div>`;
   return true;
 }
@@ -578,6 +598,7 @@ const actions = {
   delp: async d => { if (!confirm('Delete this product?')) return; await q(sb.from('products').delete().eq('id', d.id)); await loadBase(); },
   editcat: async d => { const c = S.cats.find(x => x.id === +d.id), name = prompt('Category name', c.name)?.trim(); if (!name) return;
     const icon = prompt('Icon (emoji)', c.icon)?.trim() || c.icon; await q(sb.from('categories').update({name, icon}).eq('id', c.id)); await loadBase(); },
+  delslide: async d => { if (!confirm('Delete this banner?')) return; await q(sb.from('banners').delete().eq('id', +d.id)); await loadBase(); },
   delcat: async d => { if (!confirm('Remove category?')) return; if (S.products.some(p => p.category_id === +d.id)) return toast('Move or delete its products first');
     await q(sb.from('categories').delete().eq('id', d.id)); await loadBase(); },
   close: async d => { if (confirm('The profit becomes withdrawable and returns are closed. Continue?')) await q(sb.rpc('close_return', {p_id:+d.id})); },
@@ -702,6 +723,8 @@ const forms = {
   rzpkeys: async d => { await q(sb.rpc('set_razorpay_keys', {p_key_id:d.key_id.trim(), p_key_secret:d.key_secret.trim()})); toast('Keys saved ✅'); },
   shopset: async d => { await q(sb.from('settings').update({free_delivery:!!d.free_delivery, shiprocket_enabled:!!d.shiprocket_enabled, installments_enabled:!!d.installments_enabled, whatsapp:d.whatsapp ? '91' + d.whatsapp : '', ship_fee:+d.ship_fee, free_above:+d.free_above, return_days:+d.return_days}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
   payset: async d => { await q(sb.from('settings').update({online_enabled:!!d.online, pay_link:d.pay_link.trim()}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
+  addslide: async (d, f) => { const file = f.elements.file.files[0]; if (!file) throw new Error('Choose an image');
+    await q(sb.from('banners').insert({image:await upload(file, 'banners'), link:(d.link || '').trim(), sort:(S.banners || []).length + 1})); await loadBase(); toast('Banner added ✅'); },
   banner: async (d, f) => { const file = f.elements.file.files[0];
     const row = {banner_title:d.banner_title, banner_text:d.banner_text};
     if (d.remove) row.banner_image = '';
