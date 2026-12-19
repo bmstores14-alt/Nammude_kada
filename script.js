@@ -9,9 +9,9 @@ const NEXT = {'Order Placed':['Confirmed','Cancelled'],'Confirmed':['Processing'
 const COLORS = ['#ff7a18','#7b2ff7','#ff2e88','#2d7dff','#009e8a','#d98200','#c03bff','#e8434f'];
 const TAGS = {trending:'🔥 Trending products',best:'🏆 Best-selling products',new:'✨ New arrivals',today:"🎁 Today's special offers",deal:'💥 Best deals'};
 const WORDS = {
-  en:{home:'Home',shop:'Shop',cart:'Cart',wishlist:'Wishlist',orders:'Orders',reseller:'Reseller',account:'Account',add:'Add to cart',buy:'Buy Now',shopnow:'Shop Now',become:'Become a Reseller'},
-  ml:{home:'ഹോം',shop:'ഷോപ്പ്',cart:'കാർട്ട്',wishlist:'ഇഷ്ടങ്ങൾ',orders:'ഓർഡറുകൾ',reseller:'റീസെല്ലർ',account:'അക്കൗണ്ട്',add:'കാർട്ടിൽ ചേർക്കൂ',buy:'വാങ്ങൂ',shopnow:'ഷോപ്പ് ചെയ്യൂ',become:'റീസെല്ലർ ആകൂ'},
-  hi:{home:'होम',shop:'शॉप',cart:'कार्ट',wishlist:'पसंद',orders:'ऑर्डर',reseller:'रीसेलर',account:'खाता',add:'कार्ट में डालें',buy:'अभी खरीदें',shopnow:'खरीदारी करें',become:'रीसेलर बनें'}
+  en:{categories:'Categories',home:'Home',shop:'Shop',cart:'Cart',wishlist:'Wishlist',orders:'Orders',reseller:'Reseller',account:'Account',add:'Add to cart',buy:'Buy Now',shopnow:'Shop Now',become:'Become a Reseller'},
+  ml:{categories:'വിഭാഗങ്ങൾ',home:'ഹോം',shop:'ഷോപ്പ്',cart:'കാർട്ട്',wishlist:'ഇഷ്ടങ്ങൾ',orders:'ഓർഡറുകൾ',reseller:'റീസെല്ലർ',account:'അക്കൗണ്ട്',add:'കാർട്ടിൽ ചേർക്കൂ',buy:'വാങ്ങൂ',shopnow:'ഷോപ്പ് ചെയ്യൂ',become:'റീസെല്ലർ ആകൂ'},
+  hi:{categories:'श्रेणियाँ',home:'होम',shop:'शॉप',cart:'कार्ट',wishlist:'पसंद',orders:'ऑर्डर',reseller:'रीसेलर',account:'खाता',add:'कार्ट में डालें',buy:'अभी खरीदें',shopnow:'खरीदारी करें',become:'रीसेलर बनें'}
 };
 
 /* ---------- helpers ---------- */
@@ -94,14 +94,25 @@ const onWeb = () => /^https?:$/.test(location.protocol) && !/^(localhost|127\.)/
 const siteBase = () => onWeb() ? location.origin + '/' : location.href.split('#')[0].replace('admin.html', 'index.html');
 // on the live site a product link is /p/<id>, a real page that Google and WhatsApp can read
 const link = (p, slug) => onWeb() ? location.origin + '/p/' + p.id + (slug ? '?s=' + encodeURIComponent(slug) : '') : siteBase() + '#/product/' + p.id + (slug ? '/' + slug : '');
+const SWATCH = {black:'#111111', white:'#ffffff', red:'#e11d2e', blue:'#2563eb', navy:'#1e2a5a', 'navy blue':'#1e2a5a', green:'#16a34a', olive:'#6b7a2a', 'olive green':'#6b7a2a', yellow:'#facc15', pink:'#f9a8d4', grey:'#6b7280', gray:'#6b7280', 'dark grey':'#374151', maroon:'#7f1d1d', purple:'#7c3aed', orange:'#f97316', brown:'#7c4a21', beige:'#e8d9b5', cream:'#f5ecd0', 'sky blue':'#7dd3fc', 'light blue':'#93c5fd', 'royal blue':'#1d4ed8', lavender:'#c4b5fd', teal:'#0d9488', mustard:'#d4a017', peach:'#fdba9b', wine:'#722f37', khaki:'#bdb76b', magenta:'#d946ef', gold:'#d4af37', silver:'#c0c0c0', charcoal:'#374151', mint:'#a7f3d0', 'baby pink':'#fbcfe8', 'light green':'#86efac', coffee:'#6f4e37'};
+const picks = (p, k) => { const a = list(p[k + 's']); if (a.length < 2) return '';
+  return `<div class="picks ${k}">${a.map(v => { const hex = k === 'color' && SWATCH[v.toLowerCase()];
+    return hex ? `<button type="button" class="chip sw" data-a="pick" data-k="${k}" data-v="${esc(v)}" title="${esc(v)}" aria-label="${esc(v)}" style="background:${hex}"></button>`
+      : `<button type="button" class="chip" data-a="pick" data-k="${k}" data-v="${esc(v)}">${esc(v)}</button>`; }).join('')}</div>`; };
 function card(p, st) {
-  const price = priceFor(p, st), off = Math.round((1 - price / p.mrp) * 100), slug = st?.slug || '', wished = S.wish.includes(p.id);
-  return `<article class="card">${off > 0 ? `<span class="badge">${off}% OFF</span>` : ''}
+  const price = priceFor(p, st), off = Math.round((1 - price / p.mrp) * 100), slug = st?.slug || '', wished = S.wish.includes(p.id), href = `#/product/${p.id}${slug ? '/' + slug : ''}`;
+  return `<article class="card">
     <button class="heart" data-a="wish" data-id="${p.id}" aria-label="Wishlist">${wished ? '♥' : '♡'}</button>
-    <a class="frame" href="#/product/${p.id}${slug ? '/' + slug : ''}"><img class="pic" loading="lazy" src="${esc(picture(p))}" alt="${esc(p.name)}"></a>
-    <div class="body"><small>${esc(p.brand)}</small><h3><a href="#/product/${p.id}${slug ? '/' + slug : ''}">${esc(p.name)}</a></h3><div><span class="price">${inr(price)}</span>${off > 0 ? `<del>${inr(p.mrp)}</del>` : ''}</div>${S.sold[p.id] ? `<span class="sold">🛍️ ${S.sold[p.id]} bought</span>` : ''}
-    <button data-a="add" data-id="${p.id}" data-s="${esc(slug)}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'Sold out' : t('add')}</button><button class="alt" data-a="share" data-id="${p.id}" data-s="${esc(slug)}">📤 Share</button></div></article>`;
+    <button class="sharebtn" data-a="share" data-id="${p.id}" data-s="${esc(slug)}" aria-label="Share">📤</button>
+    <a class="frame" href="${href}"><img class="pic" loading="lazy" src="${esc(picture(p))}" alt="${esc(p.name)}"></a>
+    <div class="body"><h3><a href="${href}">${esc(p.name)}</a></h3>
+    ${S.sold[p.id] ? `<span class="sold2">${S.sold[p.id]} Sold</span>` : ''}
+    <div class="pr"><span class="price">${inr(price)}</span>${off > 0 ? `<del>${inr(p.mrp)}</del><b class="off">${off}% OFF</b>` : ''}</div>
+    ${picks(p, 'color')}${picks(p, 'size')}
+    <button class="addbtn" data-a="add" data-id="${p.id}" data-s="${esc(slug)}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'Sold out' : '🛒 ' + t('add')}</button></div></article>`;
 }
+const catPic = c => c.image ? `<img src="${esc(c.image)}" alt="${esc(c.name)}" loading="lazy">` : `<i>${esc(c.icon)}</i>`;
+const catRow = () => `<div class="catwrap"><div class="catrow" id="catrow">${S.cats.map((c, i) => `<a class="cring" href="#/shop/${c.id}"><span class="ring g${i % 6}">${catPic(c)}</span><b>${esc(c.name)}</b></a>`).join('')}</div><button class="arrow r" data-a="catnext" aria-label="Next">›</button></div>`;
 const grid = (a, st) => a.length ? `<div class="grid">${a.map(p => card(p, st)).join('')}</div>` : '<p class="box">Nothing here yet 🌈</p>';
 const section = (title, a) => a.length ? `<h2>${title}</h2>${grid(a.slice(0, 8))}` : '';
 const table = (head, rows) => `<div class="scroll"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.join('') || `<tr><td colspan="${head.length}">No records yet</td></tr>`}</table></div>`;
@@ -135,12 +146,16 @@ const pages = {
     const recommended = [...live].sort((a, b) => liked.has(b.category_id) - liked.has(a.category_id));
     const brands = [...new Set(live.map(p => p.brand).filter(Boolean))].slice(0, 12);
     const s = S.settings;
-    const slider = (S.banners || []).length ? `<div class="slider" id="slider">${S.banners.map(b => { const img = `<img src="${esc(b.image)}" alt="" loading="lazy">`; return b.link ? `<a class="slide" href="${esc(b.link)}">${img}</a>` : `<div class="slide">${img}</div>`; }).join('')}</div>` : '';
-    return `${slider}<section class="hero"><div class="copy"><h1>${esc(s.banner_title)}</h1><p>${esc(s.banner_text)}</p>
+    const nb = (S.banners || []).length;
+    const slider = nb ? `<div class="sw"><div class="slider" id="slider">${S.banners.map(b => { const img = `<img src="${esc(b.image)}" alt="" loading="lazy">`; return b.link ? `<a class="slide" href="${esc(b.link)}">${img}</a>` : `<div class="slide">${img}</div>`; }).join('')}</div>${nb > 1 ? `<button class="arrow l" data-a="sprev" aria-label="Previous">‹</button><button class="arrow r" data-a="snext" aria-label="Next">›</button><div class="dots" id="dots">${S.banners.map((b, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}</div>` : '';
+    const hero = nb ? '' : `<section class="hero"><div class="copy"><h1>${esc(s.banner_title)}</h1><p>${esc(s.banner_text)}</p>
       <a class="btn sun" href="#/shop">${t('shopnow')} →</a> <a class="btn alt" href="#/reseller">${t('become')}</a></div>
-      ${s.banner_image ? `<img class="banner-img" src="${esc(s.banner_image)}" alt="">` : '<span class="float a">🛍️</span><span class="float b">👟</span><span class="float c">🎧</span>'}</section>
+      ${s.banner_image ? `<img class="banner-img" src="${esc(s.banner_image)}" alt="">` : '<span class="float a">🛍️</span><span class="float b">👟</span><span class="float c">🎧</span>'}</section>`;
+    return `${slider}${hero}
+    <h2 class="c">Shop by Category</h2>${catRow()}
+    <div class="explore"><a class="pillbtn" href="#/shop"><i>✦</i> Explore Our Collection <i>✦</i></a><small>DISCOVER YOUR NEXT FAVORITE LOOK</small><a class="viewall" href="#/shop">View All →</a></div>
+    ${grid(live.slice(0, 8))}
     <div class="promos"><a class="promo g2" href="#/shop"><b>Delivery 🚚</b>${deliveryText()}</a><a class="promo g1" href="#/reseller"><b>Earn from home 💰</b>No stock needed</a><a class="promo g3" href="#/orders"><b>Track live 📦</b>Every order, every step</a></div>
-    <h2>Shop by category</h2>${catTiles()}
     ${tag('flash').length ? `<section class="flash"><h2>⚡ Flash sale <small>ends in</small> <span id="timer"></span></h2>${grid(tag('flash').slice(0, 4))}</section>` : ''}
     ${Object.entries(TAGS).map(([k, title]) => section(title, tag(k))).join('')}
     ${brands.length ? `<h2>Featured brands</h2><div class="chips">${brands.map((b, i) => `<a class="g${i % 6}" href="#/shop/0/${encodeURIComponent(b)}">${esc(b)}</a>`).join('')}</div>` : ''}
@@ -149,6 +164,11 @@ const pages = {
     <h2>Why shop with us</h2>${stats([['Pay when it arrives','💵 COD'],['Easy returns', `↩️ ${s.return_days} days`],['Order tracking','📦 Live'],['Made for India','🇮🇳 ₹']])}
     <section class="earn"><h2>Your phone can be your shop 📱</h2><p>Share products, set your price, keep the difference.</p>
       <div class="calc"><div>Base price<b>₹500</b></div><div>You sell at<b>₹650</b></div><div>Your profit<b>₹150</b></div></div><a class="btn sun" href="#/reseller">Start earning</a></section>`;
+  },
+  async categories () {
+    const live = S.products.filter(p => p.active), n = id => live.filter(p => p.category_id === id).length;
+    return `<div class="catshead"><h1>All Categories</h1><p>${S.cats.length} categories · ${live.length} products</p><label class="find">🔍 <input id="catfind" placeholder="Find a category" autocomplete="off"></label></div>
+    <div class="catgrid" id="catgrid">${S.cats.map((c, i) => `<a class="catcard" data-n="${esc(c.name.toLowerCase())}" href="#/shop/${c.id}"><span class="ring g${i % 6}">${catPic(c)}</span><b>${esc(c.name)}</b><small>${n(c.id)} ${n(c.id) === 1 ? "product" : "products"}</small></a>`).join('')}</div>`;
   },
   async shop (cat = '', brand = '', text = '') {
     const c = +cat || '', b = decodeURIComponent(brand), s = decodeURIComponent(text);
@@ -281,7 +301,7 @@ const pages = {
     }
     if (tab === 'products') body = '<a class="btn" href="#/edit/new">➕ Add product</a>' + table(['Product','Price','Max resale','Stock','Visible',''], S.products.map(p => `<tr><td>${esc(p.name)}</td><td>${inr(p.price)}</td><td>${inr(p.max_price)}</td><td>${p.stock}</td><td>${p.active ? 'Yes' : 'No'}</td><td><a class="btn alt" href="#/edit/${p.id}">Edit</a><button class="alt" data-a="delp" data-id="${p.id}">Delete</button></td></tr>`));
     if (tab === 'stock') body = table(['Product','Stock'], [...S.products].sort((a, b) => a.stock - b.stock).map(p => `<tr><td>${p.stock < 5 ? '⚠️ ' : ''}${esc(p.name)}</td><td><input class="stock" type="number" min="0" data-id="${p.id}" value="${p.stock}"></td></tr>`));
-    if (tab === 'categories') body = `<form id="addcat" class="box row"><input name="icon" placeholder="Icon (emoji)" maxlength="4"><input name="name" placeholder="New category" required><button>Add</button></form>` + table(['Category',''], S.cats.map(c => `<tr><td>${esc(c.icon)} ${esc(c.name)}</td><td><button class="alt" data-a="editcat" data-id="${c.id}">Edit</button><button class="alt" data-a="delcat" data-id="${c.id}">Remove</button></td></tr>`));
+    if (tab === 'categories') body = `<form id="addcat" class="box row"><input name="icon" placeholder="Icon (emoji)" maxlength="4"><input name="name" placeholder="New category" required><label>Photo (optional, square)<input name="file" type="file" accept="image/*"></label><button>Add</button></form>` + table(['Category',''], S.cats.map(c => `<tr><td>${c.image ? `<img src="${esc(c.image)}" alt="" style="width:46px;height:46px;border-radius:50%;object-fit:cover;vertical-align:middle"> ` : ''}${esc(c.icon)} ${esc(c.name)}</td><td><label class="btn alt">📷 Photo<input type="file" accept="image/*" data-cat="${c.id}" hidden></label><button class="alt" data-a="editcat" data-id="${c.id}">Edit</button><button class="alt" data-a="delcat" data-id="${c.id}">Remove</button></td></tr>`));
     if (tab === 'orders') {
       const [orders, users] = await Promise.all([allOrders(), people()]);
       body = table(['Order','Items','Deliver to','Reseller','Status'], orders.map(o => { const a = o.address; return `<tr><td>${esc(o.order_no || '#' + o.id)}<br>${date(o.created_at)}<br><b>${inr(o.total)}</b><br>${o.payment_method || ''}${o.pay_method === 'installment' ? `<br><small>💳 ${o.installments_paid}/3 paid · ${esc(o.payment_status || '')}${o.installment_stopped ? ' · stopped' : ''}</small>${['installment_halted', 'installment_cancelled'].includes(o.payment_status) && o.installments_paid >= 1 && o.installments_paid < 3 && !o.dues_waived && !['Cancelled', 'Returned', 'Refunded'].includes(o.status) ? `<br><b style="color:#c00">⚠️ Dues pending: ${inr((3 - o.installments_paid) * o.installment_amount)}</b> (customer is blocked from new orders)<br><button class="teal" data-a="cleardues" data-id="${o.id}">✅ Dues received</button> <button class="alt" data-a="waivedues" data-id="${o.id}">Waive dues</button>` : ''}${o.installments_paid >= 1 && o.installments_paid < 3 && !o.installment_stopped ? `<br><button class="alt" data-a="stopinst" data-id="${o.id}">⛔ Stop future payments</button>` : ''}` : ''}
@@ -374,6 +394,9 @@ function chrome() {
   document.querySelectorAll('.count').forEach(e => e.textContent = S.cart.reduce((s, i) => s + i.qty, 0));
   document.querySelectorAll('[data-t]').forEach(e => e.textContent = t(e.dataset.t));
   if (ADMIN) { $('#logout').hidden = !S.user; return; }
+  const here = location.hash.split('/')[1] || '';
+  document.querySelectorAll('.bottom a').forEach(a => a.classList.toggle('on', a.dataset.nav === (here === 'shop' ? 'categories' : here)));
+  const lang = $('#lang'); if (lang) lang.value = S.lang;
   const strip = $('.strip'); if (strip) strip.textContent = `🚚 ${deliveryText()}  •  💵 Cash on Delivery  •  💰 Resell and earn`;
   const wa = S.settings.whatsapp;
   $('#wa').hidden = false;
@@ -384,6 +407,8 @@ function autoSlide() {  // swipe works by itself (scroll-snap); this also moves 
   clearInterval(slideTimer);
   const el = $('#slider'); if (!el || el.children.length < 2) return;
   let pause = 0;
+  const dots = $('#dots');
+  if (dots) el.addEventListener('scroll', () => { const i = Math.round(el.scrollLeft / el.clientWidth); [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i)); }, {passive:true});
   ['touchstart', 'pointerdown', 'wheel'].forEach(ev => el.addEventListener(ev, () => pause = Date.now() + 8000, {passive:true}));
   slideTimer = setInterval(() => {
     if (!document.body.contains(el)) return clearInterval(slideTimer);
@@ -401,8 +426,8 @@ function tick() {
 const saveCart = () => { local('bn_cart', S.cart); local('bn_wish', S.wish); };
 
 /* ---------- actions ---------- */
-function addCart(id, slug) {
-  const p = prod(id), size = $('#sizes')?.value || list(p.sizes)[0] || '', color = $('#colors')?.value || list(p.colors)[0] || '';
+function addCart(id, slug, pick) {
+  const p = prod(id), size = pick ? pick.size : $('#sizes')?.value || list(p.sizes)[0] || '', color = pick ? pick.color : $('#colors')?.value || list(p.colors)[0] || '';
   // one seller per order keeps reseller tracking exact
   if (S.cart.length && S.cart[0].slug !== slug) { if (!confirm('Your cart has items from another store. Clear it?')) return false; S.cart = []; }
   if (S.cart.filter(i => i.id === id).reduce((s, i) => s + i.qty, 0) >= Math.min(p.stock, 20)) { toast('No more stock'); return false; }
@@ -624,7 +649,14 @@ document.addEventListener('click', async e => {
     if (a === 'copystore') return await copy(siteBase() + '#/store/' + S.profile.slug);
     if (a === 'csv') return await downloadCsv();
     if (a === 'shipest') return await shipEstimate(el);
-    if (a === 'add') { addCart(d.id, d.s); saveCart(); return chrome(); }
+    if (a === 'pick') { const was = el.classList.contains('on'); el.parentElement.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); if (!was) el.classList.add('on'); return; }
+    if (a === 'catnext') { const r = $('#catrow'); return void r.scrollBy({left:r.clientWidth * .8, behavior:'smooth'}); }
+    if (a === 'sprev' || a === 'snext') { const r = $('#slider'), w = r.clientWidth, n = r.children.length, i = Math.round(r.scrollLeft / w) + (a === 'snext' ? 1 : -1); return void r.scrollTo({left:((i + n) % n) * w, behavior:'smooth'}); }
+    if (a === 'add') {
+      let pick; const c = el.closest('.card');
+      if (c) { const p = prod(d.id); pick = {}; for (const k of ['size', 'color']) { const opts = list(p[k + 's']), on = c.querySelector(`.chip.on[data-k="${k}"]`);
+        if (opts.length > 1 && !on) return toast('Please choose a ' + (k === 'size' ? 'size' : 'colour')); pick[k] = on ? on.dataset.v : opts[0] || ''; } }
+      addCart(d.id, d.s, pick); saveCart(); return chrome(); }
     el.disabled = true;
     await actions[a](d);
     saveCart(); await render();
@@ -636,6 +668,8 @@ document.addEventListener('change', async e => {
   try {
     if (el.name === 'plan' && el.closest('#order')) { $('#paylabel').hidden = el.value === 'installment'; return refreshShipping(); }
     if (el.name === 'pay' && el.closest('#order')) return refreshShipping();
+    if (el.dataset.cat) { const file = el.files[0]; if (!file) return; const url = await upload(file, 'categories');
+      await q(sb.from('categories').update({image:url}).eq('id', +el.dataset.cat)); await loadBase(); toast('Photo saved ✅'); return render(); }
     if (el.id === 'lang') { S.lang = el.value; local('bn_lang', S.lang); return render(); }
     if (el.classList.contains('status')) { await q(sb.rpc('change_status', {p_id:+el.dataset.id, p_status:el.value})); await loadBase(); }
     else if (el.classList.contains('stock')) await q(sb.from('products').update({stock:+el.value}).eq('id', el.dataset.id));
@@ -650,6 +684,7 @@ document.addEventListener('change', async e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.id === 'catfind') { const v = e.target.value.trim().toLowerCase(); document.querySelectorAll('#catgrid .catcard').forEach(c => c.hidden = !!v && !c.dataset.n.includes(v)); return; }
   if (e.target.name === 'pin' && e.target.closest('#order')) return onPin(e.target);
   const f = e.target.closest('#filter'); if (!f) return;
   const v = f.elements;
@@ -718,7 +753,8 @@ const forms = {
     if (pay === 'online') await payOnline(orderId);
     if (pay === 'installment') await payInstallment(orderId);
   },
-  addcat: async d => { await q(sb.from('categories').insert({name:d.name.trim(), icon:d.icon || '🛍️', sort:S.cats.length + 1})); await loadBase(); },
+  addcat: async (d, f) => { const row = {name:d.name.trim(), icon:d.icon || '🛍️', sort:S.cats.length + 1}; const file = f.elements.file.files[0]; if (file) row.image = await upload(file, 'categories');
+    await q(sb.from('categories').insert(row)); await loadBase(); },
   addcoupon: async d => { await q(sb.from('coupons').upsert({code:d.code.trim().toUpperCase(), pct:+d.pct})); },
   rzpkeys: async d => { await q(sb.rpc('set_razorpay_keys', {p_key_id:d.key_id.trim(), p_key_secret:d.key_secret.trim()})); toast('Keys saved ✅'); },
   shopset: async d => { await q(sb.from('settings').update({free_delivery:!!d.free_delivery, shiprocket_enabled:!!d.shiprocket_enabled, installments_enabled:!!d.installments_enabled, whatsapp:d.whatsapp ? '91' + d.whatsapp : '', ship_fee:+d.ship_fee, free_above:+d.free_above, return_days:+d.return_days}).eq('id', 1)); await loadBase(); toast('Saved ✅'); },
@@ -769,6 +805,14 @@ setInterval(tick, 1000);
   } catch (e) { toast(e.message); }
   render();
 })();
+
+/* ---------- menu drawer and search ---------- */
+const drawer = (open) => { const d = $('#drawer'), s = $('#scrim'); if (!d) return; d.hidden = s.hidden = !open; };
+$('#menubtn')?.addEventListener('click', () => drawer(true));
+$('#scrim')?.addEventListener('click', () => drawer(false));
+$('#drawer')?.addEventListener('click', e => { if (e.target.closest('a')) drawer(false); });
+$('#sbtn')?.addEventListener('click', () => { const f = $('#search'); f.hidden = !f.hidden; if (!f.hidden) f.elements.q.focus(); });
+addEventListener('hashchange', () => { drawer(false); const f = $('#search'); if (f) f.hidden = true; });
 
 /* ---------- install as app ---------- */
 let installEvent;
