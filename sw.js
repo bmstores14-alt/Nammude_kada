@@ -1,5 +1,5 @@
 // Network first, so updates show immediately; cached copy is used only when offline.
-const CACHE = 'nammudekada-v6';
+const CACHE = 'nammudekada-v7';
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./','index.html','style.css','script.js','config.js']))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
