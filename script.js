@@ -94,6 +94,7 @@ const onWeb = () => /^https?:$/.test(location.protocol) && !/^(localhost|127\.)/
 const siteBase = () => onWeb() ? location.origin + '/' : location.href.split('#')[0].replace('admin.html', 'index.html');
 // on the live site a product link is /p/<id>, a real page that Google and WhatsApp can read
 const link = (p, slug) => onWeb() ? location.origin + '/p/' + p.id + (slug ? '?s=' + encodeURIComponent(slug) : '') : siteBase() + '#/product/' + p.id + (slug ? '/' + slug : '');
+const PAGE = 12;  // products added each time the visitor scrolls near the bottom
 const SWATCH = {black:'#111111', white:'#ffffff', red:'#e11d2e', blue:'#2563eb', navy:'#1e2a5a', 'navy blue':'#1e2a5a', green:'#16a34a', olive:'#6b7a2a', 'olive green':'#6b7a2a', yellow:'#facc15', pink:'#f9a8d4', grey:'#6b7280', gray:'#6b7280', 'dark grey':'#374151', maroon:'#7f1d1d', purple:'#7c3aed', orange:'#f97316', brown:'#7c4a21', beige:'#e8d9b5', cream:'#f5ecd0', 'sky blue':'#7dd3fc', 'light blue':'#93c5fd', 'royal blue':'#1d4ed8', lavender:'#c4b5fd', teal:'#0d9488', mustard:'#d4a017', peach:'#fdba9b', wine:'#722f37', khaki:'#bdb76b', magenta:'#d946ef', gold:'#d4af37', silver:'#c0c0c0', charcoal:'#374151', mint:'#a7f3d0', 'baby pink':'#fbcfe8', 'light green':'#86efac', coffee:'#6f4e37'};
 const picks = (p, k) => { const a = list(p[k + 's']); if (a.length < 2) return '';
   return `<div class="picks ${k}">${a.map(v => { const hex = k === 'color' && SWATCH[v.toLowerCase()];
@@ -144,6 +145,7 @@ const pages = {
     const reviews = sb ? await q(sb.from('reviews').select('*').order('created_at', {ascending:false}).limit(3)) : [];
     const liked = new Set(live.filter(p => S.wish.includes(p.id)).map(p => p.category_id));
     const recommended = [...live].sort((a, b) => liked.has(b.category_id) - liked.has(a.category_id));
+    S.feed = recommended;
     const brands = [...new Set(live.map(p => p.brand).filter(Boolean))].slice(0, 12);
     const s = S.settings;
     const nb = (S.banners || []).length;
@@ -153,13 +155,11 @@ const pages = {
       ${s.banner_image ? `<img class="banner-img" src="${esc(s.banner_image)}" alt="">` : '<span class="float a">🛍️</span><span class="float b">👟</span><span class="float c">🎧</span>'}</section>`;
     return `${slider}${hero}
     <h2 class="c">Shop by Category</h2>${catRow()}
-    <div class="explore"><a class="pillbtn" href="#/shop"><i>✦</i> Explore Our Collection <i>✦</i></a><small>DISCOVER YOUR NEXT FAVORITE LOOK</small><a class="viewall" href="#/shop">View All →</a></div>
-    ${grid(live.slice(0, 8))}
     <div class="promos"><a class="promo g2" href="#/shop"><b>Delivery 🚚</b>${deliveryText()}</a><a class="promo g1" href="#/reseller"><b>Earn from home 💰</b>No stock needed</a><a class="promo g3" href="#/orders"><b>Track live 📦</b>Every order, every step</a></div>
     ${tag('flash').length ? `<section class="flash"><h2>⚡ Flash sale <small>ends in</small> <span id="timer"></span></h2>${grid(tag('flash').slice(0, 4))}</section>` : ''}
-    ${Object.entries(TAGS).map(([k, title]) => section(title, tag(k))).join('')}
-    ${brands.length ? `<h2>Featured brands</h2><div class="chips">${brands.map((b, i) => `<a class="g${i % 6}" href="#/shop/0/${encodeURIComponent(b)}">${esc(b)}</a>`).join('')}</div>` : ''}
-    ${section('💜 Recommended for you', recommended.slice(0, 4))}
+    <div class="explore" id="products"><div class="pillbtn"><i>✦</i> Explore Our Collection <i>✦</i></div><small>DISCOVER YOUR NEXT FAVORITE LOOK</small></div>
+    <div class="grid homegrid" id="homegrid">${recommended.slice(0, PAGE).map(p => card(p)).join('')}</div>
+    <div id="more" ${recommended.length > PAGE ? '' : 'hidden'}><span class="spin"></span></div>
     <h2>Customer reviews</h2>${reviewList(reviews)}
     <h2>Why shop with us</h2>${stats([['Pay when it arrives','💵 COD'],['Easy returns', `↩️ ${s.return_days} days`],['Order tracking','📦 Live'],['Made for India','🇮🇳 ₹']])}
     <section class="earn"><h2>Your phone can be your shop 📱</h2><p>Share products, set your price, keep the difference.</p>
@@ -387,7 +387,7 @@ async function render() {
   if (mine !== renderId) return;  // user already moved on
   $('#app').innerHTML = html;
   $('#app').querySelectorAll('[data-a="share"],[data-a="soc"]').forEach(el => photo(prod(el.dataset.id)));
-  chrome(); tick(); autoSlide();
+  chrome(); tick(); autoSlide(); moreProducts();
   if ($('#order')) refreshShipping();
 }
 function chrome() {
@@ -401,6 +401,18 @@ function chrome() {
   const wa = S.settings.whatsapp;
   $('#wa').hidden = false;
   $('#wa').href = 'https://wa.me/' + (wa || '') + '?text=' + encodeURIComponent('Hi, I need help with my order');
+}
+let feedObserver;
+function moreProducts() {  // endless product list on the home page (Meesho style)
+  feedObserver?.disconnect();
+  const box = $('#more'), grid = $('#homegrid'); if (!box || !grid || !S.feed) return;
+  let shown = grid.children.length;
+  feedObserver = new IntersectionObserver(es => {
+    if (!es.some(x => x.isIntersecting) || shown >= S.feed.length) return;
+    grid.insertAdjacentHTML('beforeend', S.feed.slice(shown, shown + PAGE).map(p => card(p)).join('')); shown = grid.children.length;
+    if (shown >= S.feed.length) { box.hidden = true; feedObserver.disconnect(); }
+  }, {rootMargin:'900px'});
+  feedObserver.observe(box);
 }
 let slideTimer;
 function autoSlide() {  // swipe works by itself (scroll-snap); this also moves the banners every 4 seconds
