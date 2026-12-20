@@ -212,3 +212,19 @@ h2.c{text-align:center}h2.c::after{margin-left:auto;margin-right:auto}
   .bottom a{color:#8a7ab0}.bottom a.on{color:var(--purple)}.bottom a.on svg{stroke:var(--pink);fill:#ff2e8822}
   .bottom a>span{color:inherit!important}
 }
+
+/* ---- Meesho-style tight two-column list ---- */
+#more{text-align:center;padding:26px}
+.spin{display:inline-block;width:30px;height:30px;border-radius:50%;border:4px solid #e4d8fb;border-top-color:var(--pink);animation:spinr .8s linear infinite}
+@keyframes spinr{to{transform:rotate(360deg)}}
+.explore{margin:14px 0 10px}
+@media(max-width:860px){
+  .grid{gap:4px}
+  .grid .card{border-radius:10px;border:0;box-shadow:0 1px 4px #24144722}
+  .card:hover{transform:none;box-shadow:0 1px 4px #24144722}
+  .card .body{padding:8px 9px 10px;gap:5px}
+  .card h3{font-size:14px}
+  .pr .price{font-size:20px}
+  .homegrid{margin:0 -14px}
+  .homegrid .card{border-radius:0}
+}
